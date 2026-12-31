@@ -80,7 +80,7 @@ import androidx.compose.runtime.mutableStateOf
 
 private val Accent = Color(0xFF64A8FF)
 private val Glass = Color(0x14FFFFFF)
-private val PanelColor = Color(0xE6161B29)
+private val PanelColor = Color(0xFA161B29)
 private val Muted = Color(0xFF9AA3B5)
 private val OnAccent = Color(0xFF00213F)
 private val CardShape = RoundedCornerShape(18.dp)
@@ -117,7 +117,11 @@ fun App(
                     ModePicker(s, onChange)
                     Hint("Önerilen mesafe: ${s.usage.distance}, telefon yatay (tahmini).")
                 }
-                SwitchRow("Sanal surround", surroundNote(status), s.surround) { onChange(s.copy(surround = it)) }
+                if (Repo.surroundSupported) {
+                    SwitchRow("Sanal surround", "Sesi daha geniş duyurmayı dener.", s.surround) {
+                        onChange(s.copy(surround = it))
+                    }
+                }
                 SwitchRow("Akıllı bas", "Kısık basları daha çok yükseltir, yüksek vokalleri geri çeker.", s.smart) {
                     onChange(s.copy(smart = it))
                 }
@@ -198,11 +202,9 @@ fun QuickPanel(
                     Labeled("Bas gücü", "%${(s.bass * 100).roundToInt()}", s.bass, 0f..1f) {
                         onChange(s.copy(bass = it))
                     }
-                    SwitchRow(
-                        "Sanal surround",
-                        if (status.surround == false) surroundNote(status) else null,
-                        s.surround,
-                    ) { onChange(s.copy(surround = it)) }
+                    if (Repo.surroundSupported) {
+                        SwitchRow("Sanal surround", null, s.surround) { onChange(s.copy(surround = it)) }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = onOpenApp) { Text("Uygulamayı aç") }
                         TextButton(onClick = onClose) { Text("Bitti") }
@@ -300,12 +302,6 @@ private fun Choice(
             autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 14.sp),
         )
     }
-}
-
-private fun surroundNote(status: Status) = when (status.surround) {
-    true -> "Sesi daha geniş duyurmayı dener."
-    false -> "Bu telefon hoparlörde sanal surround'a izin vermiyor. Samsung'un Dolby Atmos ayarını deneyebilirsin."
-    null -> "Destek, MirTune açıkken denetlenir."
 }
 
 @Composable

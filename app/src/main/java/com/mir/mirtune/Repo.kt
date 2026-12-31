@@ -9,7 +9,6 @@ data class Status(
     val global: Boolean = true,
     val sessions: Int = 0,
     val error: String? = null,
-    val surround: Boolean? = null, // hoparlörde sanal surround var mı (null: henüz bilinmiyor)
 )
 
 /** Arayüz, servis ve kutucuğun ortak durumu. */
@@ -18,6 +17,8 @@ object Repo {
     val status = MutableStateFlow(Status())
     val bypass = MutableStateFlow(false)   // "Orijinali duy" basılıyken true
     val tileAdded = MutableStateFlow(false) // hızlı panelde tuş var mı
+    var surroundSupported = false
+        private set
     private var loaded = false
 
     private fun prefs(c: Context) = c.getSharedPreferences("mirtune", Context.MODE_PRIVATE)
@@ -25,6 +26,8 @@ object Repo {
     fun load(c: Context) {
         if (loaded) return
         loaded = true
+        // Telefonun özelliği: bir kez denenir, desteklenmiyorsa anahtar hiç gösterilmez.
+        surroundSupported = Surround.create()?.also { it.release() } != null
         val p = prefs(c)
         settings.value = Settings(
             gains = decodeGains(p.getString("gains", null)),

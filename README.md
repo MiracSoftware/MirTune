@@ -6,7 +6,7 @@ Android telefonun **kendi hoparlörü** için sistem geneli ekolayzer. Root ve e
 - 10 bantlı ekolayzer, bas gücü ve hoparlörü koruyan sınırlar
 - Müzik, Film ve Oyun modları; Ev ve Açık hava ayarı
 - Mikrofonla otomatik kalibrasyon
-- Telefon destekliyorsa hoparlörde sanal surround
+- Telefon destekliyorsa hoparlörde sanal surround (Galaxy S24 Ultra desteklemiyor)
 - Hızlı panel tuşu (basılı tutunca küçük menü)
 - Uygulama içinden güncelleme
 

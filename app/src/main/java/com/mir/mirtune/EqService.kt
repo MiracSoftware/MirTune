@@ -142,7 +142,6 @@ class EqService : Service() {
             speaker = speaker,
             global = global,
             sessions = if (global) 0 else engines.size,
-            surround = surround != null,
         )
         getSystemService(NotificationManager::class.java).notify(1, notification())
     }

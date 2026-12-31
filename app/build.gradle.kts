@@ -4,7 +4,7 @@ plugins {
 }
 
 // Yeni sürüm için yalnızca bu satır artırılır, sonra release.ps1 çalıştırılır.
-val appVersion = "1.0"
+val appVersion = "1.1"
 
 android {
     namespace = "com.mir.mirtune"
