@@ -24,6 +24,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -62,7 +67,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -81,11 +85,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 
-private val Accent = Color(0xFF64A8FF)
-private val Glass = Color(0x14FFFFFF)
-private val PanelColor = Color(0xFA161B29)
-private val Muted = Color(0xFF9AA3B5)
-private val OnAccent = Color(0xFF00213F)
+private val Accent = Color(0xF2FFFFFF)
+private val Glass = Color(0x26FFFFFF)
+private val Edge = Color(0x40FFFFFF)
+private val PanelColor = Color(0xF22B2C30)
+private val Muted = Color(0xFFE0E2E6)
+private val OnAccent = Color(0xFF17181C)
+private val Scheme = darkColorScheme(
+    primary = Accent,
+    onPrimary = OnAccent,
+    secondaryContainer = Edge,
+    surfaceContainerHigh = Color(0xFF2B2C30),
+    surfaceContainerHighest = Glass,
+    onSurface = Color.White,
+    onSurfaceVariant = Muted,
+    outline = Edge,
+)
 private val CardShape = RoundedCornerShape(18.dp)
 
 @Composable
@@ -98,11 +113,16 @@ fun App(
 ) {
     val s by Repo.settings.collectAsState()
     val status by Repo.status.collectAsState()
-    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = OnAccent)) {
-        Box(
-            Modifier.fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFF1B2440), Color(0xFF0B0D14)))),
-        ) {
+    MaterialTheme(colorScheme = Scheme) {
+        Box(Modifier.fillMaxSize()) {
+            // Sabit arka plan: sayfa kayarken veya kartlar açılırken kırılmaz. Kırparak her ekranı doldurur.
+            Image(
+                painterResource(R.drawable.bg),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().blur(36.dp),
+                contentScale = ContentScale.Crop,
+            )
+            Box(Modifier.fillMaxSize().background(Color(0x66000000))) // yazılar resme karışmasın
             Column(
                 Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -127,29 +147,37 @@ fun App(
                 }
                 SpatialCard(s, onChange)
                 SavedCard(s, onChange)
+                VibeCard(s, onChange)
                 SwitchRow("Akıllı bas", "Kısık basları daha çok yükseltir, yüksek vokalleri geri çeker.", s.smart) {
                     onChange(s.copy(smart = it))
                 }
-                Card {
-                    Title("Ekolayzer (dB)")
-                    Curve(s)
-                    Row(Modifier.fillMaxWidth()) {
-                        SLIDER_HZ.forEachIndexed { i, hz ->
-                            val label = if (hz >= 1000) "${(hz / 1000).toInt()}k" else "${hz.toInt()}"
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(signed(s.gains[i]), color = Color.White, fontSize = 11.sp)
-                                VerticalSlider(s.gains[i], label) { v ->
-                                    val current = Repo.settings.value
-                                    onChange(current.copy(gains = current.gains.toMutableList().also { it[i] = v }))
+                if (s.isCustom()) {
+                    Card {
+                        Title("Ekolayzer (dB)")
+                        Curve(s)
+                        Row(Modifier.fillMaxWidth()) {
+                            SLIDER_HZ.forEachIndexed { i, hz ->
+                                val label = if (hz >= 1000) "${(hz / 1000).toInt()}k" else "${hz.toInt()}"
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(signed(s.gains[i]), color = Color.White, fontSize = 11.sp)
+                                    VerticalSlider(s.gains[i], label) { v ->
+                                        val current = Repo.settings.value
+                                        onChange(current.copy(gains = current.gains.toMutableList().also { it[i] = v }))
+                                    }
+                                    Text(label, color = Muted, fontSize = 11.sp)
                                 }
-                                Text(label, color = Muted, fontSize = 11.sp)
                             }
                         }
                     }
-                }
-                Card {
-                    Labeled("Bas gücü", "%${(s.bass * 100).roundToInt()}", s.bass, 0f..1f, title = true) {
-                        onChange(s.copy(bass = it))
+                    Card {
+                        Labeled("Bas gücü", "%${(s.bass * 100).roundToInt()}", s.bass, 0f..1f, title = true) {
+                            onChange(s.copy(bass = it))
+                        }
+                    }
+                } else {
+                    Card {
+                        Title("Ekolayzer")
+                        Hint("${s.mode} modu kendi ayarını arka planda uygular. Elle ayarlamak için Özel'e dokun.")
                     }
                 }
                 AutoCard(onAuto, onUndo)
@@ -177,7 +205,7 @@ fun QuickPanel(
 ) {
     val s by Repo.settings.collectAsState()
     val status by Repo.status.collectAsState()
-    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = OnAccent)) {
+    MaterialTheme(colorScheme = Scheme) {
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures { onClose() } }
@@ -204,8 +232,10 @@ fun QuickPanel(
                         Choice("Açık hava", s.outdoor, half) { onChange(s.copy(outdoor = true)) }
                     }
                     ModePicker(s, onChange)
-                    Labeled("Bas gücü", "%${(s.bass * 100).roundToInt()}", s.bass, 0f..1f) {
-                        onChange(s.copy(bass = it))
+                    if (s.isCustom()) {
+                        Labeled("Bas gücü", "%${(s.bass * 100).roundToInt()}", s.bass, 0f..1f) {
+                            onChange(s.copy(bass = it))
+                        }
                     }
                     Text("3B ses", color = Color.White, fontSize = 14.sp)
                     SpatialChoices(s, onChange)
@@ -239,6 +269,40 @@ private fun SpatialCard(s: Settings, onChange: (Settings) -> Unit) {
         Title("3B ses")
         SpatialChoices(s, onChange)
         Hint("Sol ve sağ hoparlöre farklı tizler vererek sesi daha geniş duyurmayı dener; bas ortada kalır. 5.1 değildir.")
+    }
+}
+
+@Composable
+private fun Levels(names: List<String>, value: Float, onPick: (Float) -> Unit) {
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("Kapalı", names[0], names[1]).forEachIndexed { i, name ->
+            Choice(name, value == i * 0.5f, Modifier.weight(1f).height(40.dp)) { onPick(i * 0.5f) }
+        }
+    }
+}
+
+@Composable
+private fun VibeCard(s: Settings, onChange: (Settings) -> Unit) {
+    val context = LocalContext.current
+    Card {
+        Title("Titreşimli bas")
+        Text("Kick", color = Color.White, fontSize = 14.sp)
+        Levels(listOf("Yumuşak", "Vurucu"), s.kick) { onChange(s.copy(kick = it)) }
+        Text("808", color = Color.White, fontSize = 14.sp)
+        Levels(listOf("Hafif", "Güçlü"), s.sub) { onChange(s.copy(sub = it)) }
+        if (s.kick > 0f || s.sub > 0f) {
+            Labeled("Titreşim gücü", "%${(s.vibe * 100).roundToInt()}", s.vibe, 0.2f..1f) { onChange(s.copy(vibe = it)) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { Haptics.play(context, kickPulse(s.kick, s.vibe)) }, enabled = s.kick > 0f) {
+                    Text("Kick'i dene")
+                }
+                TextButton(
+                    onClick = { Haptics.play(context, subPulse(s.sub, s.vibe, 1f).copy(ms = 600)) },
+                    enabled = s.sub > 0f,
+                ) { Text("808'i dene") }
+            }
+        }
+        Hint("Çalan sesteki bası titreşimle hissettirir. Sesi incelemek için mikrofon izni ister; kayıt tutmaz.")
     }
 }
 
@@ -340,9 +404,7 @@ private fun ModePicker(s: Settings, onChange: (Settings) -> Unit) {
         presetsFor(s.usage).forEach { p ->
             Choice(p.name, s.matches(p), segment) { onChange(s.with(p)) }
         }
-        Choice("Özel", s.isCustom(), segment, enabled = s.customGains != null) {
-            onChange(s.withCustom())
-        }
+        Choice("Özel", s.isCustom(), segment) { onChange(s.copy(mode = null)) }
     }
 }
 
@@ -545,7 +607,8 @@ private fun signed(v: Float): String {
 @Composable
 private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.fillMaxWidth().background(Glass, CardShape).padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().background(Glass, CardShape).border(1.dp, Edge, CardShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )

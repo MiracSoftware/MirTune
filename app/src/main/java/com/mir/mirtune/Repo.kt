@@ -37,15 +37,17 @@ object Repo {
             limiterDb = p.getFloat("limiter", MAX_LIMITER_DB).coerceAtMost(MAX_LIMITER_DB),
             smart = p.getBoolean("smart", false),
             outdoor = p.getBoolean("outdoor", false),
-            customGains = p.getString("customGains", null)?.let(::decodeGains),
-            customBass = p.getFloat("customBass", 0f),
             outdoorFloorHz = p.getFloat("outdoorFloor", OUTDOOR_FLOOR_HZ).coerceAtLeast(OUTDOOR_FLOOR_HZ),
             usage = Usage.entries.firstOrNull { it.name == p.getString("usage", null) } ?: Usage.MUZIK,
             surround = p.getBoolean("surround", false),
-            musicGains = p.getString("musicGains", null)?.let(::decodeGains),
-            musicBass = p.getFloat("musicBass", 0f),
+            musicMode = p.getString("musicMode", null)?.ifEmpty { null },
+            // Eski sürümde mod kaydedilmiyordu: son uygulanan değerler "Özel" olarak kalır.
+            mode = p.getString("mode", null)?.ifEmpty { null },
+            kick = p.getFloat("kick", 0f),
+            sub = p.getFloat("sub", 0f),
+            vibe = p.getFloat("vibe", 0.7f),
             spatial = p.getFloat("spatial", 0f).coerceIn(0f, 1f),
-        ).rememberCustom()
+        )
         tileAdded.value = p.getBoolean("tileAdded", false)
         saved.value = decodePresets(p.getString("saved", null))
     }
@@ -60,8 +62,7 @@ object Repo {
         prefs(c).edit().putString("saved", encodePresets(list)).apply()
     }
 
-    fun update(c: Context, new: Settings) {
-        val s = new.rememberCustom()
+    fun update(c: Context, s: Settings) {
         settings.value = s
         prefs(c).edit()
             .putString("gains", encodeGains(s.gains))
@@ -70,13 +71,14 @@ object Repo {
             .putFloat("limiter", s.limiterDb)
             .putBoolean("smart", s.smart)
             .putBoolean("outdoor", s.outdoor)
-            .putString("customGains", s.customGains?.let(::encodeGains))
-            .putFloat("customBass", s.customBass)
             .putFloat("outdoorFloor", s.outdoorFloorHz)
             .putString("usage", s.usage.name)
             .putBoolean("surround", s.surround)
-            .putString("musicGains", s.musicGains?.let(::encodeGains))
-            .putFloat("musicBass", s.musicBass)
+            .putString("musicMode", s.musicMode.orEmpty())
+            .putString("mode", s.mode.orEmpty())
+            .putFloat("kick", s.kick)
+            .putFloat("sub", s.sub)
+            .putFloat("vibe", s.vibe)
             .putFloat("spatial", s.spatial)
             .apply()
     }

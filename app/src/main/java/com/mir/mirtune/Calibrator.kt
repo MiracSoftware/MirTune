@@ -59,7 +59,7 @@ object Calibrator {
                 result = if (gains == null) {
                     Calibration(message = "Ölçülemedi. Sesi biraz aç, sessiz bir yerde tekrar dene.")
                 } else {
-                    Repo.update(app, before.copy(gains = gains, bass = CAL_BASS))
+                    Repo.update(app, before.copy(gains = gains, bass = CAL_BASS, mode = null))
                     Calibration(message = "Kalibrasyon uygulandı.", previous = before)
                 }
             } catch (e: RuntimeException) {

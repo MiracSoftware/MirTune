@@ -11,10 +11,17 @@ class PresetsTest {
         val list = emptyList<SavedPreset>().save("Akşam", own)
         val back = decodePresets(encodePresets(list))
         assertEquals(list, back)
-        val applied = Settings(customBass = 0.7f).load(back[0])
+        val applied = Settings(musicMode = "808").load(back[0])
         assertTrue(applied.matches(back[0]))
-        assertEquals(0.7f, applied.customBass, 0f)
+        assertEquals("808", applied.musicMode)
         assertEquals(110f, applied.floorHz, 0f)
+    }
+
+    @Test fun oldSavedLinesAndModesAreRead() {
+        val old = "a|" + encodeGains(List(10) { 1f }) + "|0.5|75|100|-2|false|false|MUZIK|false|0"
+        assertTrue(decodePresets(old).single().settings.isCustom())
+        val list = emptyList<SavedPreset>().save("m", own.copy(mode = "Sinema", kick = 1f))
+        assertEquals(list, decodePresets(encodePresets(list)))
     }
 
     @Test fun saveRenameAndDelete() {

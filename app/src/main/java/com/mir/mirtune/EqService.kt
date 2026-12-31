@@ -35,6 +35,7 @@ class EqService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var audio: AudioManager
     private var surround: Surround? = null
+    private var haptics: Haptics? = null
     private var global = true
     private var speaker = true
     private var started = false
@@ -134,6 +135,13 @@ class EqService : Service() {
         val on = speaker && !Repo.bypass.value
         engines.values.forEach { safely { it.enabled = on } }
         surround?.let { safely { it.enabled = on && Repo.settings.value.surround } }
+        val s = Repo.settings.value
+        if (on && (s.kick > 0f || s.sub > 0f)) {
+            if (haptics == null) haptics = Haptics.create(this)
+        } else {
+            haptics?.release()
+            haptics = null
+        }
     }
 
     private fun publish() {
@@ -187,6 +195,8 @@ class EqService : Service() {
         Repo.bypass.value = false
         engines.values.forEach { safely { it.release() } }
         engines.clear()
+        haptics?.release()
+        haptics = null
         surround?.let { safely { it.release() } }
         surround = null
         Repo.status.value = Status()

@@ -8,6 +8,7 @@ Android telefonun **kendi hoparlörü** için sistem geneli ekolayzer. Root ve e
 - Mikrofonla otomatik kalibrasyon
 - 3B ses: iki hoparlöre farklı tizlerle daha geniş duyum (gerçek çevresel ses değil)
 - Adlandırılabilen kendi ön ayarların
+- Titreşimli bas: kick ve 808 için ayrı titreşim
 - Telefon destekliyorsa hoparlörde sanal surround (Galaxy S24 Ultra desteklemiyor)
 - Hızlı panel tuşu (basılı tutunca küçük menü)
 - Uygulama içinden güncelleme
@@ -37,4 +38,4 @@ Kendi derlediğin APK başka bir anahtarla imzalanır; yayınlanan sürümün ü
 - Koruma sınırları riski azaltır, garanti vermez. Kendi sorumluluğunda kullan.
 
 ## Lisans
-[MIT](LICENSE)
+Kod [MIT](LICENSE) lisanslıdır. Arka plan görseli (`res/drawable-nodpi/bg.jpg`) bu lisansa dahil değildir; hakları sahibine aittir.

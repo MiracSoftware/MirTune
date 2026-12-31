@@ -52,20 +52,23 @@ class TuningTest {
     }
 
     @Test fun presetsAndStorageRoundTrip() {
-        PRESETS.forEach { assertEquals(10, it.gains.size) }
-        val s = Settings().with(PRESETS[1])
-        assertTrue(s.matches(PRESETS[1]))
+        (PRESETS + FILM_PRESETS + GAME_PRESETS).forEach {
+            assertEquals(10, it.gains.size)
+            assertTrue(it.bass <= 0.55f)
+        }
+        val s = Settings(gains = List(10) { 2f })
         assertEquals(s.gains, decodeGains(encodeGains(s.gains)))
         assertEquals(List(10) { 0f }, decodeGains("bozuk"))
     }
 
-    @Test fun ownSettingsAreKeptAsCustomMode() {
-        val own = Settings().copy(bass = 0.55f).rememberCustom()
-        assertTrue(own.isCustom())
-        val preset = own.with(PRESETS[1]).rememberCustom()
-        assertTrue(!preset.isCustom())
-        assertEquals(0.55f, preset.withCustom().bass, 0f)
-        assertEquals(Settings(), Settings().rememberCustom().withCustom())
+    @Test fun modesNeverTouchOwnSettings() {
+        val own = Settings(gains = List(10) { 2f }, bass = 0.3f)
+        val bass = own.with(PRESETS[1])
+        assertEquals(own.gains, bass.gains)
+        assertEquals(PRESETS[1].gains, bass.activeGains())
+        assertEquals(PRESETS[1].bass, bass.activeBass(), 0f)
+        assertEquals(own.gains, bass.copy(mode = null).activeGains())
+        assertEquals(engineParams(bass), engineParams(bass.copy(gains = List(10) { -6f })))
     }
 
     @Test fun outdoorFloorIsSeparateAndNeverBelow100() {
@@ -76,14 +79,13 @@ class TuningTest {
         assertEquals(MIN_FLOOR_HZ, floorFor(raised.copy(outdoor = false)), 0f)
     }
 
-    @Test fun usageSwitchRestoresMusicSettings() {
+    @Test fun usageSwitchRestoresMusicMode() {
         val music = Settings().with(PRESETS[2])
         val film = music.withUsage(Usage.FILM)
         assertTrue(film.matches(FILM_PRESETS[0]) && film.surround && !film.isCustom())
         val back = film.withUsage(Usage.OYUN).withUsage(Usage.MUZIK)
-        assertEquals(music.gains, back.gains)
-        assertEquals(music.bass, back.bass, 0f)
-        assertTrue(!back.surround)
+        assertTrue(back.matches(PRESETS[2]) && !back.surround)
+        assertTrue(Settings().withUsage(Usage.OYUN).withUsage(Usage.MUZIK).isCustom())
     }
 
     @Test fun bandListsMatch() {

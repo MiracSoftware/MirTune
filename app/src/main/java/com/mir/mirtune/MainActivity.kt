@@ -24,6 +24,26 @@ class MainActivity : ComponentActivity() {
             else Calibrator.state.value = Calibration(message = "Kalibrasyon için mikrofon izni gerekiyor.")
         }
 
+    private var pending: Settings? = null // mikrofon izni beklenen titreşim ayarı
+
+    private val askForVibration =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val s = pending ?: return@registerForActivityResult
+            pending = null
+            if (granted) Repo.update(this, s)
+        }
+
+    private fun change(s: Settings) {
+        val needsMic = (s.kick > 0f || s.sub > 0f) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        if (needsMic) {
+            pending = s
+            askForVibration.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            Repo.update(this, s)
+        }
+    }
+
     private fun onAuto() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) calibrate()
         else askMicrophone.launch(Manifest.permission.RECORD_AUDIO)
@@ -44,7 +64,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_START, false)) EqService.start(this)
         setContent {
             App(
-                onChange = { Repo.update(this, it) },
+                onChange = ::change,
                 onPower = { on -> if (on) EqService.start(this) else EqService.stop(this) },
                 onAddTile = ::addTile,
                 onAuto = ::onAuto,

@@ -12,13 +12,14 @@ data class Settings(
     val limiterDb: Float = MAX_LIMITER_DB,
     val smart: Boolean = false,    // sese göre daha güçlü uyarlama
     val outdoor: Boolean = false,  // açık hava modu
-    val customGains: List<Float>? = null, // "Özel" modu: kullanıcının son kendi ayarı
-    val customBass: Float = 0f,
     val outdoorFloorHz: Float = OUTDOOR_FLOOR_HZ, // açık havanın kendi alt sınırı
     val usage: Usage = Usage.MUZIK,
     val surround: Boolean = false, // sanal surround (telefon destekliyorsa)
-    val musicGains: List<Float>? = null, // film/oyuna geçmeden önceki müzik ayarı
-    val musicBass: Float = 0f,
+    val musicMode: String? = null, // film/oyuna geçmeden önceki müzik modu
+    val mode: String? = null, // hazır modun adı; null = Özel (gains ve bass elle ayarlanır)
+    val kick: Float = 0f, // titreşim: 0 kapalı, 0.5 yumuşak, 1 vurucu
+    val sub: Float = 0f, // 808 titreşimi: 0 kapalı, 0.5 hafif, 1 güçlü
+    val vibe: Float = 0.7f, // titreşim gücü
     val spatial: Float = 0f, // 3B genişlik: 0 kapalı, 0.5 hafif, 1 güçlü
 )
 
@@ -48,6 +49,7 @@ const val BASS_TOP_HZ = 350f
 const val MAX_LIMITER_DB = -2f     // tepelerde pay bırakılır, çatlamayı önler
 // 3B: 420 Hz üstünde iki hoparlöre birbirini tamamlayan farklar verilir; bas ortada ve tok kalır.
 private const val SPATIAL_DB = 3f
+private const val BOX_CUT_DB = 2f
 private const val SPATIAL_FULL_DB = 1.5f // gövde ve parlaklık desteği
 private val SPATIAL_SPLIT = mapOf(7 to 1f, 8 to -0.5f, 9 to 0.5f, 10 to -1f, 11 to 1f, 12 to -1f) // bant → sol
 
@@ -91,12 +93,15 @@ fun Settings.withFloor(hz: Float) =
  * sıkıştırıcının kendisi yapar: kısık bas tam yükselir, yüksek bas daha az.
  */
 fun engineParams(s: Settings): EngineParams {
+    val gains = s.activeGains()
+    val bass = s.activeBass()
     val floor = floorFor(s)
-    val boost = min(BASS_GAIN_DB * s.bass, MAX_DYNAMIC_DB)
+    val boost = min(BASS_GAIN_DB * bass, MAX_DYNAMIC_DB)
 
     val eq = BAND_CENTERS.map { hz ->
+        val box = if (hz in 355f..600f) BOX_CUT_DB * bass else 0f // "kutu" hissi veren bölge
         val full = if (hz in 105f..BASS_TOP_HZ || hz >= 10000f) SPATIAL_FULL_DB * s.spatial else 0f
-        val user = (userGainAt(s.gains, hz) + full).coerceIn(-MAX_GAIN_DB, MAX_GAIN_DB)
+        val user = (userGainAt(gains, hz) + full - box).coerceIn(-MAX_GAIN_DB, MAX_GAIN_DB)
         when {
             hz < floor -> min(user, 0f) + LOW_CUT_DB
             hz < 105f -> min(user, MAX_BASS_DB - boost - DEEP_GUARD_DB)
@@ -105,7 +110,7 @@ fun engineParams(s: Settings): EngineParams {
         }
     }
 
-    var ratio = 1f + 2f * s.bass + (if (s.outdoor) 1f else 0f) + (if (s.smart) 1f else 0f)
+    var ratio = 1f + 2f * bass + (if (s.outdoor) 1f else 0f) + (if (s.smart) 1f else 0f)
     var threshold = when {
         s.smart -> -24f
         s.outdoor -> -22f
@@ -122,14 +127,14 @@ fun engineParams(s: Settings): EngineParams {
     val dynamics = listOf(
         Band(floor, gainDb = LOW_CUT_DB),
         Band(BASS_TOP_HZ, ratio, threshold, boost, attackMs = 10f, releaseMs = 150f),
-        Band(900f, gainDb = 2f * s.bass + air),
+        Band(900f, gainDb = air),
         Band(
             6000f,
-            ratio = 1f + s.bass + (if (s.smart) 1f else 0f),
+            ratio = 1f + bass + (if (s.smart) 1f else 0f),
             thresholdDb = if (s.smart) -28f else -24f,
             gainDb = air,
         ),
-        Band(20000f, gainDb = -2f * s.bass),
+        Band(20000f, gainDb = -2f * bass),
     )
     // Ana ses kısılmaz; tepeleri limiter tutar.
     fun side(sign: Float) = eq.mapIndexed { i, db ->
@@ -140,24 +145,27 @@ fun engineParams(s: Settings): EngineParams {
 
 data class Preset(val name: String, val gains: List<Float>, val bass: Float)
 
+// Mod değerleri arka planda uygulanır. Bas gücü 0.55'i geçmez: daha yükseği "kutudan" duyuluyor.
+private fun preset(name: String, bass: Float, vararg gains: Int) = Preset(name, gains.map { it.toFloat() }, bass)
+
 val PRESETS = listOf(
-    Preset("Düz", List(10) { 0f }, 0f),
-    Preset("Bas", listOf(0f, 0f, 3f, 2f, 0f, 0f, 0f, 0f, 1f, 1f), 0.8f),
-    Preset("808", listOf(0f, 0f, 4f, 3f, 0f, -2f, -4f, -4f, -2f, 0f), 1f),
-    Preset("Vokal", listOf(-3f, -2f, -1f, 0f, 2f, 4f, 4f, 2f, 0f, -1f), 0.2f),
-    Preset("Tiz", listOf(0f, 0f, 0f, 0f, 0f, 1f, 2f, 4f, 5f, 5f), 0.2f),
-    Preset("Gece", listOf(-4f, -3f, -1f, 1f, 2f, 2f, 1f, 0f, -1f, -2f), 0.3f),
+    preset("Düz", 0f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+    preset("Bas", 0.5f, 0, 0, 3, 0, -3, -1, 0, 0, 1, 1),
+    preset("808", 0.55f, 0, 0, 4, 1, -3, -3, -3, -2, -1, 0),
+    preset("Vokal", 0.2f, -3, -2, -2, -1, 0, 3, 4, 2, 0, -1),
+    preset("Tiz", 0.2f, 0, 0, 0, -1, -2, 1, 2, 4, 5, 5),
+    preset("Gece", 0.3f, -4, -3, -1, 0, 0, 2, 1, 0, -1, -2),
 )
 
 val FILM_PRESETS = listOf(
-    Preset("Sinema", listOf(0f, 0f, 2f, 2f, 0f, 0f, 1f, 1f, 1f, 1f), 0.6f),
-    Preset("Diyalog", listOf(-4f, -3f, -2f, -1f, 1f, 3f, 4f, 3f, 0f, -1f), 0.2f),
-    Preset("Gece", listOf(-4f, -3f, -2f, 0f, 2f, 3f, 3f, 1f, -2f, -3f), 0.4f),
+    preset("Sinema", 0.45f, 0, 0, 2, 0, -2, 0, 1, 2, 1, 1),
+    preset("Diyalog", 0.2f, -4, -3, -2, -2, 0, 3, 4, 3, 0, -1),
+    preset("Gece", 0.35f, -4, -3, -2, -1, 1, 3, 3, 1, -2, -3),
 )
 
 val GAME_PRESETS = listOf(
-    Preset("Aksiyon", listOf(0f, 0f, 3f, 2f, 0f, -1f, 0f, 2f, 2f, 1f), 0.8f),
-    Preset("Adım sesi", listOf(-4f, -4f, -3f, -1f, 0f, 2f, 4f, 5f, 3f, 1f), 0f),
+    preset("Aksiyon", 0.4f, 0, 0, 2, 0, -3, -1, 1, 3, 4, 3),
+    preset("Adım sesi", 0f, -4, -4, -3, -2, -2, 1, 3, 5, 5, 3),
 )
 
 fun presetsFor(u: Usage) = when (u) {
@@ -166,28 +174,28 @@ fun presetsFor(u: Usage) = when (u) {
     Usage.OYUN -> GAME_PRESETS
 }
 
-/** Kullanım değişince o türün ilk modu gelir; müzik ayarı saklanıp geri verilir. */
+fun Settings.preset() = presetsFor(usage).firstOrNull { it.name == mode }
+
+fun Settings.activeGains() = preset()?.gains ?: gains
+
+fun Settings.activeBass() = preset()?.bass ?: bass
+
+fun Settings.isCustom() = preset() == null
+
+/** Kullanım değişince o türün ilk modu gelir; müzik modu saklanıp geri verilir. */
 fun Settings.withUsage(u: Usage): Settings {
     if (u == usage) return this
-    val kept = if (usage == Usage.MUZIK) copy(musicGains = gains, musicBass = bass) else this
-    val next = kept.copy(usage = u, surround = u != Usage.MUZIK)
-    return if (u == Usage.MUZIK) {
-        next.copy(gains = next.musicGains ?: PRESETS[0].gains, bass = next.musicBass)
-    } else {
-        next.with(presetsFor(u)[0])
-    }
+    val kept = if (usage == Usage.MUZIK) copy(musicMode = mode) else this
+    return kept.copy(
+        usage = u,
+        surround = u != Usage.MUZIK,
+        mode = if (u == Usage.MUZIK) kept.musicMode else presetsFor(u)[0].name,
+    )
 }
 
-fun Settings.with(p: Preset) = copy(gains = p.gains, bass = p.bass)
+fun Settings.with(p: Preset) = copy(mode = p.name)
 
-fun Settings.matches(p: Preset) = gains == p.gains && bass == p.bass
-
-fun Settings.isCustom() = presetsFor(usage).none { matches(it) }
-
-/** Hazır modlardan farklı bir ayar yapıldıysa "Özel" olarak saklar. */
-fun Settings.rememberCustom() = if (isCustom()) copy(customGains = gains, customBass = bass) else this
-
-fun Settings.withCustom() = customGains?.let { copy(gains = it, bass = customBass) } ?: this
+fun Settings.matches(p: Preset) = mode == p.name
 
 fun encodeGains(g: List<Float>) = g.joinToString(",")
 

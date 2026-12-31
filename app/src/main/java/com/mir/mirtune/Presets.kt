@@ -7,10 +7,8 @@ const val MAX_NAME = 16
 
 fun cleanName(name: String) = name.replace("|", " ").replace("\n", " ").trim().take(MAX_NAME)
 
-/** Ön ayarın taşıdığı alanları uygular; "Özel" ve müzik hafızası olduğu gibi kalır. */
-fun Settings.load(p: SavedPreset) = p.settings.copy(
-    customGains = customGains, customBass = customBass, musicGains = musicGains, musicBass = musicBass,
-)
+/** Ön ayarın taşıdığı alanları uygular; müzik modu hafızası olduğu gibi kalır. */
+fun Settings.load(p: SavedPreset) = p.settings.copy(musicMode = musicMode)
 
 fun Settings.matches(p: SavedPreset) = load(p) == this
 
@@ -18,7 +16,7 @@ fun Settings.matches(p: SavedPreset) = load(p) == this
 fun List<SavedPreset>.save(name: String, s: Settings): List<SavedPreset> {
     val clean = cleanName(name)
     if (clean.isEmpty()) return this
-    val new = SavedPreset(clean, s.copy(customGains = null, customBass = 0f, musicGains = null, musicBass = 0f))
+    val new = SavedPreset(clean, s.copy(musicMode = null))
     return if (any { it.name == clean }) map { if (it.name == clean) new else it } else this + new
 }
 
@@ -34,14 +32,14 @@ fun List<SavedPreset>.delete(name: String) = filterNot { it.name == name }
 fun encodePresets(list: List<SavedPreset>) = list.joinToString("\n") { (name, s) ->
     listOf(
         name, encodeGains(s.gains), s.bass, s.floorHz, s.outdoorFloorHz, s.limiterDb,
-        s.smart, s.outdoor, s.usage.name, s.surround, s.spatial,
+        s.smart, s.outdoor, s.usage.name, s.surround, s.spatial, s.mode.orEmpty(), s.kick, s.sub, s.vibe,
     ).joinToString("|")
 }
 
 /** Bozuk satırlar atlanır. */
 fun decodePresets(text: String?): List<SavedPreset> = text.orEmpty().split("\n").mapNotNull { line ->
     val f = line.split("|")
-    if (f.size != 11) return@mapNotNull null
+    if (f.size != 11 && f.size != 15) return@mapNotNull null // 11: 1.2 sürümünün kaydı
     val usage = Usage.entries.firstOrNull { it.name == f[8] } ?: return@mapNotNull null
     SavedPreset(
         f[0],
@@ -56,6 +54,10 @@ fun decodePresets(text: String?): List<SavedPreset> = text.orEmpty().split("\n")
             usage = usage,
             surround = f[9].toBoolean(),
             spatial = f[10].toFloatOrNull() ?: return@mapNotNull null,
+            mode = f.getOrNull(11)?.ifEmpty { null },
+            kick = f.getOrNull(12)?.toFloatOrNull() ?: 0f,
+            sub = f.getOrNull(13)?.toFloatOrNull() ?: 0f,
+            vibe = f.getOrNull(14)?.toFloatOrNull() ?: 0.7f,
         ),
     )
 }
