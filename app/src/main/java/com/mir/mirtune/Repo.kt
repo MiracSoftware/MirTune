@@ -1,0 +1,71 @@
+package com.mir.mirtune
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+
+data class Status(
+    val running: Boolean = false,
+    val speaker: Boolean = true,
+    val global: Boolean = true,
+    val sessions: Int = 0,
+    val error: String? = null,
+    val surround: Boolean? = null, // hoparlörde sanal surround var mı (null: henüz bilinmiyor)
+)
+
+/** Arayüz, servis ve kutucuğun ortak durumu. */
+object Repo {
+    val settings = MutableStateFlow(Settings())
+    val status = MutableStateFlow(Status())
+    val bypass = MutableStateFlow(false)   // "Orijinali duy" basılıyken true
+    val tileAdded = MutableStateFlow(false) // hızlı panelde tuş var mı
+    private var loaded = false
+
+    private fun prefs(c: Context) = c.getSharedPreferences("mirtune", Context.MODE_PRIVATE)
+
+    fun load(c: Context) {
+        if (loaded) return
+        loaded = true
+        val p = prefs(c)
+        settings.value = Settings(
+            gains = decodeGains(p.getString("gains", null)),
+            bass = p.getFloat("bass", 0f),
+            floorHz = p.getFloat("floor", MIN_FLOOR_HZ).coerceAtLeast(MIN_FLOOR_HZ),
+            limiterDb = p.getFloat("limiter", MAX_LIMITER_DB).coerceAtMost(MAX_LIMITER_DB),
+            smart = p.getBoolean("smart", false),
+            outdoor = p.getBoolean("outdoor", false),
+            customGains = p.getString("customGains", null)?.let(::decodeGains),
+            customBass = p.getFloat("customBass", 0f),
+            outdoorFloorHz = p.getFloat("outdoorFloor", OUTDOOR_FLOOR_HZ).coerceAtLeast(OUTDOOR_FLOOR_HZ),
+            usage = Usage.entries.firstOrNull { it.name == p.getString("usage", null) } ?: Usage.MUZIK,
+            surround = p.getBoolean("surround", false),
+            musicGains = p.getString("musicGains", null)?.let(::decodeGains),
+            musicBass = p.getFloat("musicBass", 0f),
+        ).rememberCustom()
+        tileAdded.value = p.getBoolean("tileAdded", false)
+    }
+
+    fun setTileAdded(c: Context, added: Boolean) {
+        tileAdded.value = added
+        prefs(c).edit().putBoolean("tileAdded", added).apply()
+    }
+
+    fun update(c: Context, new: Settings) {
+        val s = new.rememberCustom()
+        settings.value = s
+        prefs(c).edit()
+            .putString("gains", encodeGains(s.gains))
+            .putFloat("bass", s.bass)
+            .putFloat("floor", s.floorHz)
+            .putFloat("limiter", s.limiterDb)
+            .putBoolean("smart", s.smart)
+            .putBoolean("outdoor", s.outdoor)
+            .putString("customGains", s.customGains?.let(::encodeGains))
+            .putFloat("customBass", s.customBass)
+            .putFloat("outdoorFloor", s.outdoorFloorHz)
+            .putString("usage", s.usage.name)
+            .putBoolean("surround", s.surround)
+            .putString("musicGains", s.musicGains?.let(::encodeGains))
+            .putFloat("musicBass", s.musicBass)
+            .apply()
+    }
+}
