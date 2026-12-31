@@ -1,42 +1,68 @@
 package com.mir.mirtune
 
-/** Tek titreşim vuruşu. intensity 0..1, sharpness: 1'e yakın keskin, 0'a yakın tok. */
-data class Pulse(val ms: Long, val intensity: Float, val sharpness: Float)
+import kotlin.math.roundToInt
 
-fun kickPulse(kick: Float, vibe: Float) =
-    if (kick >= 1f) Pulse(35, vibe, 0.8f) else Pulse(60, 0.55f * vibe, 0.4f)
+/** Titreşim dokusu. FLAT süresi ayarlanabilen düz titreşim; diğerleri telefonun hazır dokunuşları. */
+enum class Texture { FLAT, SOFT, SHARP, HEAVY }
 
-fun subPulse(sub: Float, vibe: Float, level: Float) = Pulse(60, (sub * vibe * level).coerceIn(0f, 1f) * 0.8f, 0.15f)
+data class Pulse(val ms: Long, val intensity: Float, val texture: Texture = Texture.FLAT)
+
+val KICK_STYLES = listOf("Düz" to Texture.FLAT, "Tok" to Texture.SOFT, "Keskin" to Texture.SHARP, "Ağır" to Texture.HEAVY)
+val SUB_STYLES = listOf("Akıcı" to Texture.FLAT, "Tırtıklı" to Texture.SOFT)
+
+fun kickPulse(s: Settings): Pulse {
+    val power = s.vibe * if (s.kick >= 1f) 1f else 0.55f
+    return Pulse(s.kickMs.roundToInt().toLong(), power, KICK_STYLES.getOrElse(s.kickStyle) { KICK_STYLES[0] }.second)
+}
+
+/** [left] kuyruğun kalan oranı (1 = yeni başladı); titreşim sonuna doğru zayıflar. */
+fun subPulse(s: Settings, left: Float) = Pulse(
+    90,
+    (s.sub * s.vibe * (0.25f + 0.55f * left)).coerceIn(0f, 1f),
+    SUB_STYLES.getOrElse(s.subStyle) { SUB_STYLES[0] }.second,
+)
 
 /**
- * 20 ms'de bir gelen bas seviyesinden (0..1) titreşim üretir.
- * Ani yükseliş = kick; yüksek kalan bas = 808. Android'e bağımlı değil.
+ * 20 ms'de bir gelen seviyelerden titreşim üretir. level: 40-200 Hz'in en güçlüsü, deep: en alt bant.
+ * Genel karışımda derin bas kısılmış okunduğu için 808 kuyruğu vuruştan başlatılır ve
+ * derin bas kesilince durur. Android'e bağımlı değil.
  */
 class BeatDetector {
     private var average = 0f
-    private var sinceKick = 100
-    private var held = 0
+    private var deepAverage = 0f
+    private var sinceHit = 100
+    private var tail = 0      // 808 kuyruğunun kalan kare sayısı
+    private var tailLength = 1
 
-    fun step(level: Float, kick: Float, sub: Float, vibe: Float): Pulse? {
+    fun step(level: Float, deep: Float, s: Settings): Pulse? {
         val rise = level - average
         average += (level - average) * 0.2f
-        sinceKick++
-        held = if (level > SUB_LEVEL) held + 1 else 0
-        if (vibe <= 0f) return null
-        if (kick > 0f && level > KICK_LEVEL && rise > KICK_RISE && sinceKick >= KICK_GAP) {
-            sinceKick = 0
-            return kickPulse(kick, vibe)
+        deepAverage += (deep - deepAverage) * 0.4f
+        sinceHit++
+        if (tail > 0) tail--
+        if (s.vibe <= 0f) return null
+
+        val scale = 1.5f - s.sens // hassasiyet arttıkça eşikler düşer
+        if (level > HIT_LEVEL * scale && rise > HIT_RISE * scale && sinceHit >= HIT_GAP) {
+            sinceHit = 0
+            tailLength = (s.tailMs / FRAME_MS).roundToInt().coerceAtLeast(1)
+            tail = tailLength
+            if (s.kick > 0f) return kickPulse(s)
         }
-        // Kick vuruşu bitmeden 808 titreşimi onu kesmesin; her 40 ms'de bir yenilenir.
-        if (sub > 0f && held >= SUB_HOLD && sinceKick > 3 && held % 2 == 0) return subPulse(sub, vibe, level)
-        return null
+        if (sinceHit > 4 && deepAverage < DEEP_MIN * scale) tail = 0
+        // Kick bitmeden 808 onu kesmesin; 60 ms'de bir yenilenir.
+        return if (s.sub > 0f && tail > 0 && sinceHit >= 3 && sinceHit % 3 == 0) {
+            subPulse(s, tail.toFloat() / tailLength)
+        } else {
+            null
+        }
     }
 
     private companion object {
-        const val KICK_LEVEL = 0.3f
-        const val KICK_RISE = 0.18f
-        const val KICK_GAP = 7    // 140 ms
-        const val SUB_LEVEL = 0.25f
-        const val SUB_HOLD = 6    // 120 ms
+        const val FRAME_MS = 20f
+        const val HIT_LEVEL = 0.3f
+        const val HIT_RISE = 0.18f
+        const val HIT_GAP = 7     // 140 ms
+        const val DEEP_MIN = 0.045f
     }
 }

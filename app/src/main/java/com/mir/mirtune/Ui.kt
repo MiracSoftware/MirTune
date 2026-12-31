@@ -293,16 +293,53 @@ private fun VibeCard(s: Settings, onChange: (Settings) -> Unit) {
         if (s.kick > 0f || s.sub > 0f) {
             Labeled("Titreşim gücü", "%${(s.vibe * 100).roundToInt()}", s.vibe, 0.2f..1f) { onChange(s.copy(vibe = it)) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { Haptics.play(context, kickPulse(s.kick, s.vibe)) }, enabled = s.kick > 0f) {
+                TextButton(onClick = { Haptics.play(context, kickPulse(s)) }, enabled = s.kick > 0f) {
                     Text("Kick'i dene")
                 }
                 TextButton(
-                    onClick = { Haptics.play(context, subPulse(s.sub, s.vibe, 1f).copy(ms = 600)) },
+                    onClick = { Haptics.play(context, subPulse(s, 1f).copy(ms = 600)) },
                     enabled = s.sub > 0f,
                 ) { Text("808'i dene") }
             }
         }
+        if (s.kick > 0f || s.sub > 0f) VibeDetails(s, onChange)
         Hint("Çalan sesteki bası titreşimle hissettirir. Sesi incelemek için mikrofon izni ister; kayıt tutmaz.")
+    }
+}
+
+@Composable
+private fun Picker(names: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        names.forEachIndexed { i, name -> Choice(name, i == selected, Modifier.weight(1f).height(40.dp)) { onPick(i) } }
+    }
+}
+
+/** Açılır ince ayarlar: doku, süre ve hassasiyet. */
+@Composable
+private fun VibeDetails(s: Settings, onChange: (Settings) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
+        Text(if (open) "İnce ayarı gizle" else "İnce ayar")
+    }
+    AnimatedVisibility(open) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.kick > 0f) {
+                Text("Kick dokusu", color = Color.White, fontSize = 14.sp)
+                Picker(KICK_STYLES.map { it.first }, s.kickStyle) { onChange(s.copy(kickStyle = it)) }
+                if (s.kickStyle == 0) {
+                    Labeled("Kick süresi", "${s.kickMs.roundToInt()} ms", s.kickMs, 20f..100f) {
+                        onChange(s.copy(kickMs = it))
+                    }
+                }
+            }
+            if (s.sub > 0f) {
+                Text("808 dokusu", color = Color.White, fontSize = 14.sp)
+                Picker(SUB_STYLES.map { it.first }, s.subStyle) { onChange(s.copy(subStyle = it)) }
+                Labeled("808 kuyruğu", "${s.tailMs.roundToInt()} ms", s.tailMs, 100f..900f) { onChange(s.copy(tailMs = it)) }
+            }
+            Labeled("Hassasiyet", "%${(s.sens * 100).roundToInt()}", s.sens, 0f..1f) { onChange(s.copy(sens = it)) }
+            Hint("Vuruş kaçıyorsa hassasiyeti artır, gereksiz titriyorsa azalt.")
+        }
     }
 }
 

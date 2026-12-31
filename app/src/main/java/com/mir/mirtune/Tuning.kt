@@ -20,6 +20,11 @@ data class Settings(
     val kick: Float = 0f, // titreşim: 0 kapalı, 0.5 yumuşak, 1 vurucu
     val sub: Float = 0f, // 808 titreşimi: 0 kapalı, 0.5 hafif, 1 güçlü
     val vibe: Float = 0.7f, // titreşim gücü
+    val kickStyle: Int = 0, // KICK_STYLES sırası
+    val kickMs: Float = 35f, // düz kick titreşiminin süresi
+    val subStyle: Int = 0, // SUB_STYLES sırası
+    val tailMs: Float = 300f, // 808 titreşiminin en uzun süresi
+    val sens: Float = 0.5f, // vuruş hassasiyeti
     val spatial: Float = 0f, // 3B genişlik: 0 kapalı, 0.5 hafif, 1 güçlü
 )
 

@@ -10,6 +10,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -30,7 +31,8 @@ class Haptics private constructor(private val context: Context, private val visu
             try {
                 if (audio.isMusicActive && visualizer.getFft(fft) == Visualizer.SUCCESS) {
                     val s = Repo.settings.value
-                    detector.step(bassLevel(), s.kick, s.sub, s.vibe)?.let { play(context, it) }
+                    val (level, deep) = bassLevels(fft, visualizer.samplingRate)
+                    detector.step(level, deep, s)?.let { play(context, it) }
                 }
             } catch (e: RuntimeException) {
                 Log.w("MirTune", "Titreşim döngüsü", e)
@@ -43,21 +45,6 @@ class Haptics private constructor(private val context: Context, private val visu
         handler.post(loop)
     }
 
-    /** 40..170 Hz arasındaki enerji, 0..1. */
-    private fun bassLevel(): Float {
-        val binHz = visualizer.samplingRate / 1000f / fft.size
-        var sum = 0f
-        for (k in 1 until fft.size / 2) {
-            val hz = k * binHz
-            if (hz > 170f) break
-            if (hz < 40f) continue
-            val re = fft[2 * k].toFloat()
-            val im = fft[2 * k + 1].toFloat()
-            sum += re * re + im * im
-        }
-        return min(1f, sqrt(sum) / 128f)
-    }
-
     fun release() {
         handler.post {
             handler.removeCallbacks(loop)
@@ -67,6 +54,23 @@ class Haptics private constructor(private val context: Context, private val visu
     }
 
     companion object {
+        /** (40-200 Hz bantlarının en güçlüsü, en alt bant), 0..1. */
+        fun bassLevels(fft: ByteArray, samplingRateMilliHz: Int): Pair<Float, Float> {
+            val binHz = samplingRateMilliHz / 1000f / fft.size
+            var level = 0f
+            var deep = 0f
+            var k = 1
+            while (k * binHz <= 200f && k < fft.size / 2) {
+                val re = fft[2 * k].toFloat()
+                val im = fft[2 * k + 1].toFloat()
+                val value = min(1f, sqrt(re * re + im * im) / 128f)
+                if (k == 1) deep = value
+                level = max(level, value)
+                k++
+            }
+            return level to deep
+        }
+
         /** İzin yoksa veya efekt kurulamazsa null. */
         fun create(context: Context): Haptics? {
             var v: Visualizer? = null
@@ -90,16 +94,19 @@ class Haptics private constructor(private val context: Context, private val visu
             vibrator.vibrate(effect(vibrator, pulse), VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
         }
 
-        // Telefon destekliyorsa frekans da (sharpness) ayarlanır, yoksa yalnızca güç.
-        private fun effect(vibrator: Vibrator, p: Pulse): VibrationEffect =
-            if (vibrator.areEnvelopeEffectsSupported()) {
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(p.sharpness)
-                    .addControlPoint(p.intensity, p.sharpness, p.ms / 2)
-                    .addControlPoint(0f, p.sharpness, p.ms / 2)
-                    .build()
+        // Telefon uygulamalara frekans ayarı açmıyor; doku için hazır dokunuşlar kullanılır.
+        private fun effect(vibrator: Vibrator, p: Pulse): VibrationEffect {
+            val primitive = when (p.texture) {
+                Texture.FLAT -> null
+                Texture.SOFT -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                Texture.SHARP -> VibrationEffect.Composition.PRIMITIVE_CLICK
+                Texture.HEAVY -> VibrationEffect.Composition.PRIMITIVE_THUD
+            }
+            return if (primitive != null && vibrator.areAllPrimitivesSupported(primitive)) {
+                VibrationEffect.startComposition().addPrimitive(primitive, p.intensity.coerceIn(0f, 1f)).compose()
             } else {
                 VibrationEffect.createOneShot(p.ms, (p.intensity * 255).roundToInt().coerceIn(1, 255))
             }
+        }
     }
 }

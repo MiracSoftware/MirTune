@@ -20,7 +20,7 @@ class PresetsTest {
     @Test fun oldSavedLinesAndModesAreRead() {
         val old = "a|" + encodeGains(List(10) { 1f }) + "|0.5|75|100|-2|false|false|MUZIK|false|0"
         assertTrue(decodePresets(old).single().settings.isCustom())
-        val list = emptyList<SavedPreset>().save("m", own.copy(mode = "Sinema", kick = 1f))
+        val list = emptyList<SavedPreset>().save("m", own.copy(mode = "Sinema", kick = 1f, kickStyle = 2, tailMs = 500f, sens = 0.8f))
         assertEquals(list, decodePresets(encodePresets(list)))
     }
 

@@ -33,13 +33,14 @@ fun encodePresets(list: List<SavedPreset>) = list.joinToString("\n") { (name, s)
     listOf(
         name, encodeGains(s.gains), s.bass, s.floorHz, s.outdoorFloorHz, s.limiterDb,
         s.smart, s.outdoor, s.usage.name, s.surround, s.spatial, s.mode.orEmpty(), s.kick, s.sub, s.vibe,
+        s.kickStyle, s.kickMs, s.subStyle, s.tailMs, s.sens,
     ).joinToString("|")
 }
 
 /** Bozuk satırlar atlanır. */
 fun decodePresets(text: String?): List<SavedPreset> = text.orEmpty().split("\n").mapNotNull { line ->
     val f = line.split("|")
-    if (f.size != 11 && f.size != 15) return@mapNotNull null // 11: 1.2 sürümünün kaydı
+    if (f.size != 11 && f.size != 15 && f.size != 20) return@mapNotNull null // 11: 1.2, 15: 2.1 kaydı
     val usage = Usage.entries.firstOrNull { it.name == f[8] } ?: return@mapNotNull null
     SavedPreset(
         f[0],
@@ -58,6 +59,11 @@ fun decodePresets(text: String?): List<SavedPreset> = text.orEmpty().split("\n")
             kick = f.getOrNull(12)?.toFloatOrNull() ?: 0f,
             sub = f.getOrNull(13)?.toFloatOrNull() ?: 0f,
             vibe = f.getOrNull(14)?.toFloatOrNull() ?: 0.7f,
+            kickStyle = f.getOrNull(15)?.toIntOrNull() ?: 0,
+            kickMs = f.getOrNull(16)?.toFloatOrNull() ?: 35f,
+            subStyle = f.getOrNull(17)?.toIntOrNull() ?: 0,
+            tailMs = f.getOrNull(18)?.toFloatOrNull() ?: 300f,
+            sens = f.getOrNull(19)?.toFloatOrNull() ?: 0.5f,
         ),
     )
 }

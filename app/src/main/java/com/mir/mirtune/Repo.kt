@@ -46,6 +46,11 @@ object Repo {
             kick = p.getFloat("kick", 0f),
             sub = p.getFloat("sub", 0f),
             vibe = p.getFloat("vibe", 0.7f),
+            kickStyle = p.getInt("kickStyle", 0),
+            kickMs = p.getFloat("kickMs", 35f),
+            subStyle = p.getInt("subStyle", 0),
+            tailMs = p.getFloat("tailMs", 300f),
+            sens = p.getFloat("sens", 0.5f),
             spatial = p.getFloat("spatial", 0f).coerceIn(0f, 1f),
         )
         tileAdded.value = p.getBoolean("tileAdded", false)
@@ -79,6 +84,11 @@ object Repo {
             .putFloat("kick", s.kick)
             .putFloat("sub", s.sub)
             .putFloat("vibe", s.vibe)
+            .putInt("kickStyle", s.kickStyle)
+            .putFloat("kickMs", s.kickMs)
+            .putInt("subStyle", s.subStyle)
+            .putFloat("tailMs", s.tailMs)
+            .putFloat("sens", s.sens)
             .putFloat("spatial", s.spatial)
             .apply()
     }

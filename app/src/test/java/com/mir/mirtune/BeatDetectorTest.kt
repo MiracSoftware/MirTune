@@ -6,22 +6,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BeatDetectorTest {
-    @Test fun suddenBassIsAKickOnlyOnce() {
+    private val both = Settings(kick = 1f, sub = 1f, vibe = 1f, tailMs = 400f)
+
+    private fun BeatDetector.run(frames: Int, level: Float, deep: Float, s: Settings) =
+        (1..frames).mapNotNull { step(level, deep, s) }
+
+    @Test fun suddenBassIsOneKick() {
         val d = BeatDetector()
-        repeat(10) { assertNull(d.step(0.05f, 1f, 0f, 1f)) }
-        assertEquals(kickPulse(1f, 1f), d.step(0.8f, 1f, 0f, 1f))
-        assertNull(d.step(0.8f, 1f, 0f, 1f))
+        assertTrue(d.run(10, 0.05f, 0.02f, both).isEmpty())
+        assertEquals(kickPulse(both), d.step(0.8f, 0.3f, both))
+        assertNull(d.step(0.8f, 0.3f, both))
     }
 
-    @Test fun heldBassGivesLowRumble() {
+    @Test fun tailFollowsHitAndFades() {
         val d = BeatDetector()
-        val pulses = (1..30).mapNotNull { d.step(0.6f, 0f, 1f, 1f) }
-        assertTrue(pulses.size > 5)
-        assertTrue(pulses.all { it.sharpness < 0.3f && it.intensity <= 1f })
+        d.step(0.9f, 0.4f, both)
+        val tail = d.run(40, 0.1f, 0.08f, both)
+        assertTrue(tail.size >= 4)
+        assertTrue(tail.first().intensity > tail.last().intensity)
+        assertTrue(d.run(20, 0.1f, 0.08f, both).isEmpty())
     }
 
-    @Test fun nothingWhenOff() {
+    @Test fun tailStopsWhenDeepBassStops() {
         val d = BeatDetector()
-        repeat(30) { assertNull(d.step(if (it % 10 == 0) 1f else 0f, 0f, 0f, 1f)) }
+        d.step(0.9f, 0.4f, both)
+        assertTrue(d.run(40, 0.05f, 0f, both.copy(tailMs = 800f)).size <= 2)
+    }
+
+    @Test fun sensitivityAndOff() {
+        assertNull(BeatDetector().step(0.25f, 0.1f, both.copy(sens = 0.2f)))
+        assertEquals(kickPulse(both.copy(sens = 1f)), BeatDetector().step(0.25f, 0.1f, both.copy(sens = 1f)))
+        val off = BeatDetector()
+        repeat(30) { assertNull(off.step(if (it % 10 == 0) 1f else 0f, 0.5f, Settings())) }
     }
 }
