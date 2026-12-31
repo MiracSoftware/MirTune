@@ -25,7 +25,7 @@ class TuningTest {
     }
 
     @Test fun bassBoostIsLimitedToProtectTheSpeaker() {
-        val p = engineParams(Settings(gains = List(10) { 12f }, bass = 1f, smart = true))
+        val p = engineParams(Settings(gains = List(10) { 12f }, bass = 1f))
         BAND_EDGES.indices.filter { BAND_EDGES[it] <= BASS_TOP_HZ }.forEach {
             assertTrue(p.bandGainsDb[it] + p.dynamics[1].gainDb <= MAX_BASS_DB)
         }

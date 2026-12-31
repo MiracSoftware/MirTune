@@ -5,39 +5,39 @@ import android.media.AudioManager
 import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
- * Çalan sesin bas bölgesini (genel karışım) izleyip telefonu titretir.
- * Mikrofon izni gerekir (Visualizer için); ses kaydedilmez.
+ * Çalan sesi izleyip telefonu titretir. Mümkünse çalan uygulamanın kendi oturumu dinlenir
+ * (sub bas dahil); değilse genel karışım. Mikrofon izni gerekir (Visualizer için), ses kaydedilmez.
  */
-class Haptics private constructor(private val context: Context, private val visualizer: Visualizer) {
+class Haptics private constructor(private val context: Context, private val onSilence: () -> Unit) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val thread = HandlerThread("titresim").apply { start() }
     private val handler = Handler(thread.looper)
-    private val detector = BeatDetector()
-    private val fft = ByteArray(visualizer.captureSize)
+    private val conductor = Conductor()
+    private var analyzer = Analyzer()
+    private var stitcher = Stitcher()
+    private var visualizer: Visualizer? = null
+    private var session = -1
+    private var readAt = 0L
+    private var heardAt = 0L
 
     private val loop = object : Runnable {
         override fun run() {
             try {
-                if (audio.isMusicActive && visualizer.getFft(fft) == Visualizer.SUCCESS) {
-                    val s = Repo.settings.value
-                    val (level, deep) = bassLevels(fft, visualizer.samplingRate)
-                    detector.step(level, deep, s)?.let { play(context, it) }
-                }
+                attach(Repo.session.value ?: 0)
+                if (audio.isMusicActive) listen()
             } catch (e: RuntimeException) {
                 Log.w("MirTune", "Titreşim döngüsü", e)
             }
-            handler.postDelayed(this, 20)
+            handler.postDelayed(this, POLL_MS)
         }
     }
 
@@ -45,68 +45,94 @@ class Haptics private constructor(private val context: Context, private val visu
         handler.post(loop)
     }
 
+    private fun attach(id: Int) {
+        if (id == session) return
+        var v: Visualizer? = null
+        try {
+            val vis = Visualizer(id).also { v = it }
+            vis.enabled = false
+            vis.captureSize = Visualizer.getCaptureSizeRange()[1]
+            // Kendi oturumunda ses olduğu gibi; genel karışım kısık geldiği için yükseltilerek.
+            vis.scalingMode = if (id == 0) Visualizer.SCALING_MODE_NORMALIZED else Visualizer.SCALING_MODE_AS_PLAYED
+            vis.enabled = true
+            visualizer?.release()
+            visualizer = vis
+            session = id
+            analyzer = Analyzer()
+            stitcher = Stitcher()
+            heardAt = SystemClock.elapsedRealtime()
+        } catch (e: RuntimeException) {
+            Log.w("MirTune", "Ses oturumu dinlenemedi: $id", e)
+            v?.release()
+            if (id != 0 && Repo.session.value == id) Repo.session.value = null
+        }
+    }
+
+    private fun listen() {
+        val vis = visualizer ?: return
+        val wave = ByteArray(vis.captureSize)
+        if (vis.getWaveForm(wave) != Visualizer.SUCCESS) return
+        val now = SystemClock.elapsedRealtimeNanos()
+        val expected = ((now - readAt) * SAMPLE_RATE / 1_000_000_000L).coerceIn(0L, wave.size.toLong()).toInt()
+        readAt = now
+        val ms = now / 1_000_000
+        val s = Repo.settings.value
+        analyzer.subLo = s.subLo
+        analyzer.subHi = s.subHi
+        val samples = stitcher.add(wave, expected)
+        // Dinlenen oturum susmuş ama müzik çalıyorsa (yeni parça, başka uygulama) yeniden bak.
+        if (samples.any { it != 0f }) heardAt = ms
+        else if (ms - heardAt > 1500) {
+            heardAt = ms
+            onSilence()
+        }
+        conductor.next(analyzer.push(samples), s, ms)?.let { play(context, it) }
+    }
+
     fun release() {
         handler.post {
             handler.removeCallbacks(loop)
-            visualizer.release()
+            visualizer?.release()
+            vibrator(context).cancel()
             thread.quitSafely()
         }
     }
 
     companion object {
-        /** (40-200 Hz bantlarının en güçlüsü, en alt bant), 0..1. */
-        fun bassLevels(fft: ByteArray, samplingRateMilliHz: Int): Pair<Float, Float> {
-            val binHz = samplingRateMilliHz / 1000f / fft.size
-            var level = 0f
-            var deep = 0f
-            var k = 1
-            while (k * binHz <= 200f && k < fft.size / 2) {
-                val re = fft[2 * k].toFloat()
-                val im = fft[2 * k + 1].toFloat()
-                val value = min(1f, sqrt(re * re + im * im) / 128f)
-                if (k == 1) deep = value
-                level = max(level, value)
-                k++
-            }
-            return level to deep
+        private const val POLL_MS = 8L
+
+        /** İzin yoksa veya ses dinlenemiyorsa null. */
+        fun create(context: Context, onSilence: () -> Unit): Haptics? = try {
+            Visualizer(0).release()
+            Haptics(context.applicationContext, onSilence)
+        } catch (e: RuntimeException) {
+            Log.w("MirTune", "Titreşim kurulamadı", e)
+            null
         }
 
-        /** İzin yoksa veya efekt kurulamazsa null. */
-        fun create(context: Context): Haptics? {
-            var v: Visualizer? = null
-            return try {
-                val vis = Visualizer(0).also { v = it }
-                vis.enabled = false
-                vis.captureSize = Visualizer.getCaptureSizeRange()[1]
-                vis.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
-                vis.enabled = true
-                Haptics(context.applicationContext, vis)
-            } catch (e: RuntimeException) {
-                Log.w("MirTune", "Titreşim kurulamadı", e)
-                v?.release()
-                null
+        private fun vibrator(context: Context): Vibrator =
+            context.getSystemService(VibratorManager::class.java).defaultVibrator
+
+        fun play(context: Context, command: Command) {
+            val vibrator = vibrator(context)
+            if (!vibrator.hasVibrator()) return
+            val effect = when (command) {
+                Command.Cancel -> return vibrator.cancel()
+                is Command.Shot -> VibrationEffect.createOneShot(command.ms, amplitude(command.scale))
+                is Command.Play -> VibrationEffect.startComposition().apply {
+                    command.taps.forEach { addPrimitive(primitive(it.touch), it.scale.coerceIn(0f, 1f), it.delayMs) }
+                }.compose()
             }
+            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
         }
 
-        fun play(context: Context, pulse: Pulse) {
-            val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
-            if (!vibrator.hasVibrator() || pulse.intensity <= 0.02f) return
-            vibrator.vibrate(effect(vibrator, pulse), VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
-        }
+        private fun amplitude(scale: Float) = (scale * 255).roundToInt().coerceIn(1, 255)
 
-        // Telefon uygulamalara frekans ayarı açmıyor; doku için hazır dokunuşlar kullanılır.
-        private fun effect(vibrator: Vibrator, p: Pulse): VibrationEffect {
-            val primitive = when (p.texture) {
-                Texture.FLAT -> null
-                Texture.SOFT -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
-                Texture.SHARP -> VibrationEffect.Composition.PRIMITIVE_CLICK
-                Texture.HEAVY -> VibrationEffect.Composition.PRIMITIVE_THUD
-            }
-            return if (primitive != null && vibrator.areAllPrimitivesSupported(primitive)) {
-                VibrationEffect.startComposition().addPrimitive(primitive, p.intensity.coerceIn(0f, 1f)).compose()
-            } else {
-                VibrationEffect.createOneShot(p.ms, (p.intensity * 255).roundToInt().coerceIn(1, 255))
-            }
+        private fun primitive(t: Touch) = when (t) {
+            Touch.LOW_TICK -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+            Touch.TICK -> VibrationEffect.Composition.PRIMITIVE_TICK
+            Touch.CLICK -> VibrationEffect.Composition.PRIMITIVE_CLICK
+            Touch.THUD -> VibrationEffect.Composition.PRIMITIVE_THUD
         }
     }
 }

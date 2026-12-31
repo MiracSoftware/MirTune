@@ -10,21 +10,19 @@ data class Settings(
     val bass: Float = 0f,          // 0..1
     val floorHz: Float = MIN_FLOOR_HZ, // bunun altı hoparlöre gönderilmez
     val limiterDb: Float = MAX_LIMITER_DB,
-    val smart: Boolean = false,    // sese göre daha güçlü uyarlama
     val outdoor: Boolean = false,  // açık hava modu
     val outdoorFloorHz: Float = OUTDOOR_FLOOR_HZ, // açık havanın kendi alt sınırı
     val usage: Usage = Usage.MUZIK,
     val surround: Boolean = false, // sanal surround (telefon destekliyorsa)
     val musicMode: String? = null, // film/oyuna geçmeden önceki müzik modu
     val mode: String? = null, // hazır modun adı; null = Özel (gains ve bass elle ayarlanır)
-    val kick: Float = 0f, // titreşim: 0 kapalı, 0.5 yumuşak, 1 vurucu
-    val sub: Float = 0f, // 808 titreşimi: 0 kapalı, 0.5 hafif, 1 güçlü
-    val vibe: Float = 0.7f, // titreşim gücü
+    val sources: Int = 0, // titreşim kaynakları (Source bitleri); 0 = kapalı
+    val vibe: Float = 0.7f, // titreşim gücü (üst sınırın oranı)
     val kickStyle: Int = 0, // KICK_STYLES sırası
     val kickMs: Float = 35f, // düz kick titreşiminin süresi
-    val subStyle: Int = 0, // SUB_STYLES sırası
-    val tailMs: Float = 300f, // 808 titreşiminin en uzun süresi
-    val sens: Float = 0.5f, // vuruş hassasiyeti
+    val subLo: Float = 36f, // sub bas aralığı
+    val subHi: Float = 56f,
+    val boostUntil: Long = 0, // "sınırları zorla" bu ana kadar (duvar saati, ms)
     val spatial: Float = 0f, // 3B genişlik: 0 kapalı, 0.5 hafif, 1 güçlü
 )
 
@@ -53,7 +51,7 @@ const val DEEP_GUARD_DB = 3f       // 105 Hz altında koni daha çok yorulur: bu
 const val BASS_TOP_HZ = 350f
 const val MAX_LIMITER_DB = -2f     // tepelerde pay bırakılır, çatlamayı önler
 // 3B: 420 Hz üstünde iki hoparlöre birbirini tamamlayan farklar verilir; bas ortada ve tok kalır.
-private const val SPATIAL_DB = 3f
+private const val SPATIAL_DB = 4.5f
 private const val BOX_CUT_DB = 2f
 private const val SPATIAL_FULL_DB = 1.5f // gövde ve parlaklık desteği
 private val SPATIAL_SPLIT = mapOf(7 to 1f, 8 to -0.5f, 9 to 0.5f, 10 to -1f, 11 to 1f, 12 to -1f) // bant → sol
@@ -115,12 +113,8 @@ fun engineParams(s: Settings): EngineParams {
         }
     }
 
-    var ratio = 1f + 2f * bass + (if (s.outdoor) 1f else 0f) + (if (s.smart) 1f else 0f)
-    var threshold = when {
-        s.smart -> -24f
-        s.outdoor -> -22f
-        else -> -20f
-    }
+    var ratio = 1f + 2f * bass + (if (s.outdoor) 1f else 0f)
+    var threshold = if (s.outdoor) -22f else -20f
     // Kaydırıcıyla bas yükseltildiyse, bas gücü sıfır olsa da tepeler sıkıştırılır.
     val raised = BAND_CENTERS.indices.any { BAND_CENTERS[it] in floor..BASS_TOP_HZ && eq[it] > 0f }
     if (raised) {
@@ -133,12 +127,7 @@ fun engineParams(s: Settings): EngineParams {
         Band(floor, gainDb = LOW_CUT_DB),
         Band(BASS_TOP_HZ, ratio, threshold, boost, attackMs = 10f, releaseMs = 150f),
         Band(900f, gainDb = air),
-        Band(
-            6000f,
-            ratio = 1f + bass + (if (s.smart) 1f else 0f),
-            thresholdDb = if (s.smart) -28f else -24f,
-            gainDb = air,
-        ),
+        Band(6000f, ratio = 1f + bass, thresholdDb = -24f, gainDb = air),
         Band(20000f, gainDb = -2f * bass),
     )
     // Ana ses kısılmaz; tepeleri limiter tutar.

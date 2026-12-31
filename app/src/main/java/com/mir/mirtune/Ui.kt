@@ -1,6 +1,15 @@
 package com.mir.mirtune
 
 import androidx.compose.animation.AnimatedVisibility
+import kotlinx.coroutines.delay
+import androidx.compose.ui.window.Dialog
+import androidx.compose.runtime.produceState
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -40,7 +49,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,6 +99,7 @@ private val Edge = Color(0x40FFFFFF)
 private val PanelColor = Color(0xF22B2C30)
 private val Muted = Color(0xFFE0E2E6)
 private val OnAccent = Color(0xFF17181C)
+private val Danger = Color(0xFFFF9A90)
 private val Scheme = darkColorScheme(
     primary = Accent,
     onPrimary = OnAccent,
@@ -146,11 +155,7 @@ fun App(
                     }
                 }
                 SpatialCard(s, onChange)
-                SavedCard(s, onChange)
                 VibeCard(s, onChange)
-                SwitchRow("Akıllı bas", "Kısık basları daha çok yükseltir, yüksek vokalleri geri çeker.", s.smart) {
-                    onChange(s.copy(smart = it))
-                }
                 if (s.isCustom()) {
                     Card {
                         Title("Ekolayzer (dB)")
@@ -188,6 +193,7 @@ fun App(
                         Text("Hızlı panele aç/kapat tuşu ekle")
                     }
                 }
+                PresetBar(s, onChange)
                 val context = LocalContext.current
                 Hint("Sürüm ${remember { installedVersion(context) }}")
             }
@@ -268,16 +274,9 @@ private fun SpatialCard(s: Settings, onChange: (Settings) -> Unit) {
     Card {
         Title("3B ses")
         SpatialChoices(s, onChange)
-        Hint("Sol ve sağ hoparlöre farklı tizler vererek sesi daha geniş duyurmayı dener; bas ortada kalır. 5.1 değildir.")
-    }
-}
-
-@Composable
-private fun Levels(names: List<String>, value: Float, onPick: (Float) -> Unit) {
-    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("Kapalı", names[0], names[1]).forEachIndexed { i, name ->
-            Choice(name, value == i * 0.5f, Modifier.weight(1f).height(40.dp)) { onPick(i * 0.5f) }
-        }
+        val session by Repo.session.collectAsState()
+        if (s.spatial > 0f && session == null) Hint("Yankı için çalan uygulama bekleniyor.")
+        Hint("Sesi genişletir ve çevresine yankı ekler; bas ortada kalır. 5.1 değildir.")
     }
 }
 
@@ -285,25 +284,89 @@ private fun Levels(names: List<String>, value: Float, onPick: (Float) -> Unit) {
 private fun VibeCard(s: Settings, onChange: (Settings) -> Unit) {
     val context = LocalContext.current
     Card {
-        Title("Titreşimli bas")
-        Text("Kick", color = Color.White, fontSize = 14.sp)
-        Levels(listOf("Yumuşak", "Vurucu"), s.kick) { onChange(s.copy(kick = it)) }
-        Text("808", color = Color.White, fontSize = 14.sp)
-        Levels(listOf("Hafif", "Güçlü"), s.sub) { onChange(s.copy(sub = it)) }
-        if (s.kick > 0f || s.sub > 0f) {
-            Labeled("Titreşim gücü", "%${(s.vibe * 100).roundToInt()}", s.vibe, 0.2f..1f) { onChange(s.copy(vibe = it)) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { Haptics.play(context, kickPulse(s)) }, enabled = s.kick > 0f) {
-                    Text("Kick'i dene")
+        Title("Titreşim")
+        Source.entries.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.forEach { src ->
+                    Chip(src.title, s.has(src), Modifier.weight(1f).height(40.dp)) { onChange(s.toggled(src)) }
                 }
-                TextButton(
-                    onClick = { Haptics.play(context, subPulse(s, 1f).copy(ms = 600)) },
-                    enabled = s.sub > 0f,
-                ) { Text("808'i dene") }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        if (s.kick > 0f || s.sub > 0f) VibeDetails(s, onChange)
-        Hint("Çalan sesteki bası titreşimle hissettirir. Sesi incelemek için mikrofon izni ister; kayıt tutmaz.")
+        if (s.sources == 0) return@Card
+        val now by produceState(System.currentTimeMillis(), s.boostUntil) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(10_000)
+            }
+        }
+        val percent = (s.vibe * powerCap(s, now) * 100).roundToInt()
+        Labeled("Titreşim gücü", "%$percent", s.vibe, 0.2f..1f) { onChange(s.copy(vibe = it)) }
+        if (s.has(Source.SUB)) SubRange(s, onChange)
+        if (s.has(Source.KICK)) {
+            Text("Kick dokusu", color = Color.White, fontSize = 14.sp)
+            Picker(KICK_STYLES.map { it.first }, s.kickStyle) { onChange(s.copy(kickStyle = it)) }
+            if (s.kickStyle == 0) {
+                Labeled("Kick süresi", "${s.kickMs.roundToInt()} ms", s.kickMs, 20f..100f) { onChange(s.copy(kickMs = it)) }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            val conductor = { beat: Beat ->
+                Conductor().next(beat, s, SystemClock.elapsedRealtime())?.let { Haptics.play(context, it) }
+            }
+            TextButton(onClick = { conductor(Beat(kick = true)) }, enabled = s.has(Source.KICK)) { Text("Kick'i dene") }
+            TextButton(
+                onClick = { Haptics.play(context, Command.Play(pulseTrain((s.subLo + s.subHi) / 2, 10, s.vibe * powerCap(s, now)))) },
+                enabled = s.has(Source.SUB),
+            ) { Text("Sub'ı dene") }
+        }
+        Boost(s, now, onChange)
+    }
+}
+
+@Composable
+private fun SubRange(s: Settings, onChange: (Settings) -> Unit) {
+    val session by Repo.session.collectAsState()
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Sub bas aralığı", color = Color.White, fontSize = 14.sp)
+            Text("${s.subLo.roundToInt()}–${s.subHi.roundToInt()} Hz", color = Color.White, fontSize = 14.sp)
+        }
+        RangeSlider(
+            s.subLo..s.subHi,
+            { r ->
+                if (r.endInclusive - r.start >= 6f) {
+                    onChange(s.copy(subLo = r.start.roundToInt().toFloat(), subHi = r.endInclusive.roundToInt().toFloat()))
+                }
+            },
+            valueRange = 30f..63f,
+            modifier = Modifier.semantics { contentDescription = "Sub bas aralığı" },
+        )
+        Hint(if (session != null) "Çalan uygulama dinleniyor." else "Sub bas için çalan uygulama bekleniyor.")
+    }
+}
+
+/** Motor normalde %70'i geçmez; kullanıcı isterse bir saatliğine %100. */
+@Composable
+private fun Boost(s: Settings, now: Long, onChange: (Settings) -> Unit) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    if (boosted(s, now)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val minutes = ((s.boostUntil - now + 59_999) / 60_000).coerceAtMost(60)
+            Text("Sınırlar zorlanıyor · $minutes dk", Modifier.weight(1f), color = Color.White, fontSize = 14.sp)
+            TextButton(onClick = { onChange(s.copy(boostUntil = 0)) }) { Text("Durdur") }
+        }
+    } else {
+        Choice("Sınırları zorla (1 saat)", false, Modifier.fillMaxWidth().height(40.dp)) { asking = true }
+    }
+    if (asking) {
+        GlassDialog("Sınırları zorla", { asking = false }) {
+            Hint("Motor 1 saat boyunca %100 güçte çalışır, sonra %70'e döner. Uzun süreli kullanım motoru yorabilir.")
+            DialogButtons("Zorla", { asking = false }) {
+                onChange(s.copy(boostUntil = System.currentTimeMillis() + BOOST_MS))
+                asking = false
+            }
+        }
     }
 }
 
@@ -314,32 +377,16 @@ private fun Picker(names: List<String>, selected: Int, onPick: (Int) -> Unit) {
     }
 }
 
-/** Açılır ince ayarlar: doku, süre ve hassasiyet. */
+/** Çoklu seçilebilen tuş. */
 @Composable
-private fun VibeDetails(s: Settings, onChange: (Settings) -> Unit) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (open) "İnce ayarı gizle" else "İnce ayar")
-    }
-    AnimatedVisibility(open) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (s.kick > 0f) {
-                Text("Kick dokusu", color = Color.White, fontSize = 14.sp)
-                Picker(KICK_STYLES.map { it.first }, s.kickStyle) { onChange(s.copy(kickStyle = it)) }
-                if (s.kickStyle == 0) {
-                    Labeled("Kick süresi", "${s.kickMs.roundToInt()} ms", s.kickMs, 20f..100f) {
-                        onChange(s.copy(kickMs = it))
-                    }
-                }
-            }
-            if (s.sub > 0f) {
-                Text("808 dokusu", color = Color.White, fontSize = 14.sp)
-                Picker(SUB_STYLES.map { it.first }, s.subStyle) { onChange(s.copy(subStyle = it)) }
-                Labeled("808 kuyruğu", "${s.tailMs.roundToInt()} ms", s.tailMs, 100f..900f) { onChange(s.copy(tailMs = it)) }
-            }
-            Labeled("Hassasiyet", "%${(s.sens * 100).roundToInt()}", s.sens, 0f..1f) { onChange(s.copy(sens = it)) }
-            Hint("Vuruş kaçıyorsa hassasiyeti artır, gereksiz titriyorsa azalt.")
-        }
+private fun Chip(text: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val color by animateColorAsState(if (on) Accent else Glass, label = "chip")
+    Box(
+        modifier.clip(RoundedCornerShape(12.dp)).background(color)
+            .toggleable(on, role = Role.Checkbox, onValueChange = { onClick() }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (on) OnAccent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -354,78 +401,130 @@ private fun PresetGrid(list: List<SavedPreset>, selected: (SavedPreset) -> Boole
     }
 }
 
+/** En altta: solda ön ayar seçme menüsü, sağda kaydetme. */
 @Composable
-private fun SavedCard(s: Settings, onChange: (Settings) -> Unit) {
+private fun PresetBar(s: Settings, onChange: (Settings) -> Unit) {
     val saved by Repo.saved.collectAsState()
     val context = LocalContext.current
-    var editing by rememberSaveable { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var edited by rememberSaveable { mutableStateOf<String?>(null) }
-    Card {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Title("Ön ayarlarım", Modifier.weight(1f))
-            if (saved.isNotEmpty()) {
-                TextButton(onClick = { editing = !editing }) { Text(if (editing) "Bitti" else "Düzenle") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f)) {
+            val current = saved.firstOrNull { s.matches(it) }?.name
+            Choice("${current ?: "Ön ayar seç"}  ▾", false, Modifier.fillMaxWidth().height(48.dp), saved.isNotEmpty()) {
+                open = true
             }
-            TextButton(onClick = { adding = true }) { Text("Kaydet") }
+            DropdownMenu(
+                open,
+                { open = false },
+                Modifier.widthIn(min = 220.dp),
+                shape = CardShape,
+                containerColor = PanelColor.copy(alpha = 1f),
+                border = BorderStroke(1.dp, Edge),
+            ) {
+                saved.forEach { p ->
+                    DropdownMenuItem(
+                        text = { Text(p.name, fontWeight = if (p.name == current) FontWeight.Bold else FontWeight.Normal) },
+                        trailingIcon = {
+                            TextButton(onClick = {
+                                open = false
+                                edited = p.name
+                            }) { Text("Düzenle") }
+                        },
+                        onClick = {
+                            open = false
+                            onChange(s.load(p))
+                        },
+                    )
+                }
+            }
         }
-        if (saved.isEmpty()) Hint("Şimdiki tüm ayarlarını bir adla kaydet, tek dokunuşla geri dön.")
-        if (editing) Hint("Değiştirmek istediğin ön ayara dokun.")
-        PresetGrid(saved, { !editing && s.matches(it) }) { if (editing) edited = it.name else onChange(s.load(it)) }
+        Choice("Kaydet", false, Modifier.weight(1f).height(48.dp)) { adding = true }
     }
     if (adding) {
-        NameDialog("Yeni ön ayar", "", { adding = false }, confirm = "Kaydet") {
-            Repo.savePresets(context, saved.save(it, s))
-            adding = false
+        var name by rememberSaveable { mutableStateOf("") }
+        GlassDialog("Yeni ön ayar", { adding = false }) {
+            NameField(name) { name = it }
+            DialogButtons("Kaydet", { adding = false }, cleanName(name).isNotEmpty()) {
+                Repo.savePresets(context, saved.save(name, s))
+                adding = false
+            }
         }
     }
-    val name = edited ?: return
-    fun close() {
-        edited = null
-        editing = false
+    val target = edited ?: return
+    var name by rememberSaveable(target) { mutableStateOf(target) }
+    GlassDialog("Ön ayarı düzenle", { edited = null }) {
+        NameField(name) { name = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DialogButton("Üzerine yaz", Modifier.weight(1f)) {
+                Repo.savePresets(context, saved.save(target, s))
+                edited = null
+            }
+            DialogButton("Sil", Modifier.weight(1f), textColor = Danger) {
+                Repo.savePresets(context, saved.delete(target))
+                edited = null
+            }
+        }
+        DialogButtons("Adı kaydet", { edited = null }, cleanName(name).isNotEmpty()) {
+            Repo.savePresets(context, saved.rename(target, name))
+            edited = null
+        }
     }
-    NameDialog(
-        "Ön ayarı düzenle", name, ::close, confirm = "Adı kaydet",
-        extra = {
-            TextButton(onClick = {
-                Repo.savePresets(context, saved.save(name, s))
-                close()
-            }) { Text("Şimdiki ayarlarla değiştir") }
-            TextButton(onClick = {
-                Repo.savePresets(context, saved.delete(name))
-                close()
-            }) { Text("Sil") }
-        },
-    ) {
-        Repo.savePresets(context, saved.rename(name, it))
-        close()
+}
+
+/** Tüm pencerelerin ortak camlı görünümü. */
+@Composable
+private fun GlassDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(26.dp)
+        Column(
+            Modifier.fillMaxWidth().background(PanelColor.copy(alpha = 1f), shape).border(1.dp, Edge, shape).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            content()
+        }
     }
 }
 
 @Composable
-private fun NameDialog(
-    title: String,
-    initial: String,
-    onDismiss: () -> Unit,
-    confirm: String,
-    extra: @Composable ColumnScope.() -> Unit = {},
-    onConfirm: (String) -> Unit,
-) {
-    var name by rememberSaveable(initial) { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                OutlinedTextField(name, { name = it.take(MAX_NAME) }, singleLine = true, label = { Text("Ad") })
-                extra()
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(name) }, enabled = cleanName(name).isNotEmpty()) { Text(confirm) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+private fun NameField(value: String, onValue: (String) -> Unit) {
+    OutlinedTextField(
+        value,
+        { onValue(it.take(MAX_NAME)) },
+        Modifier.fillMaxWidth(),
+        singleLine = true,
+        placeholder = { Text("Ad") },
+        shape = RoundedCornerShape(14.dp),
     )
+}
+
+@Composable
+private fun DialogButtons(confirm: String, onDismiss: () -> Unit, enabled: Boolean = true, onConfirm: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DialogButton("Vazgeç", Modifier.weight(1f), onClick = onDismiss)
+        DialogButton(confirm, Modifier.weight(1f), primary = true, enabled = enabled, onClick = onConfirm)
+    }
+}
+
+@Composable
+private fun DialogButton(
+    text: String,
+    modifier: Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    textColor: Color = Color.White,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier.height(50.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (primary) Accent.copy(alpha = if (enabled) 0.95f else 0.3f) else Glass)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (primary) OnAccent else textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 /** Kullanım (Müzik/Film/Oyun) ve o kullanımın modları. */

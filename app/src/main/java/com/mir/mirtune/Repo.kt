@@ -18,6 +18,7 @@ object Repo {
     val bypass = MutableStateFlow(false)   // "Orijinali duy" basılıyken true
     val tileAdded = MutableStateFlow(false) // hızlı panelde tuş var mı
     val saved = MutableStateFlow(emptyList<SavedPreset>())
+    val session = MutableStateFlow<Int?>(null) // başka uygulamanın çalan ses oturumu
     var surroundSupported = false
         private set
     private var loaded = false
@@ -35,7 +36,6 @@ object Repo {
             bass = p.getFloat("bass", 0f),
             floorHz = p.getFloat("floor", MIN_FLOOR_HZ).coerceAtLeast(MIN_FLOOR_HZ),
             limiterDb = p.getFloat("limiter", MAX_LIMITER_DB).coerceAtMost(MAX_LIMITER_DB),
-            smart = p.getBoolean("smart", false),
             outdoor = p.getBoolean("outdoor", false),
             outdoorFloorHz = p.getFloat("outdoorFloor", OUTDOOR_FLOOR_HZ).coerceAtLeast(OUTDOOR_FLOOR_HZ),
             usage = Usage.entries.firstOrNull { it.name == p.getString("usage", null) } ?: Usage.MUZIK,
@@ -43,14 +43,18 @@ object Repo {
             musicMode = p.getString("musicMode", null)?.ifEmpty { null },
             // Eski sürümde mod kaydedilmiyordu: son uygulanan değerler "Özel" olarak kalır.
             mode = p.getString("mode", null)?.ifEmpty { null },
-            kick = p.getFloat("kick", 0f),
-            sub = p.getFloat("sub", 0f),
+            // 2.2 ve öncesi: ayrı kick ve 808 ayarı vardı.
+            sources = p.getInt(
+                "sources",
+                (if (p.getFloat("kick", 0f) > 0f) Source.KICK.bit else 0) or
+                    (if (p.getFloat("sub", 0f) > 0f) Source.SUB.bit else 0),
+            ),
             vibe = p.getFloat("vibe", 0.7f),
             kickStyle = p.getInt("kickStyle", 0),
             kickMs = p.getFloat("kickMs", 35f),
-            subStyle = p.getInt("subStyle", 0),
-            tailMs = p.getFloat("tailMs", 300f),
-            sens = p.getFloat("sens", 0.5f),
+            subLo = p.getFloat("subLo", 36f),
+            subHi = p.getFloat("subHi", 56f),
+            boostUntil = p.getLong("boostUntil", 0),
             spatial = p.getFloat("spatial", 0f).coerceIn(0f, 1f),
         )
         tileAdded.value = p.getBoolean("tileAdded", false)
@@ -74,21 +78,19 @@ object Repo {
             .putFloat("bass", s.bass)
             .putFloat("floor", s.floorHz)
             .putFloat("limiter", s.limiterDb)
-            .putBoolean("smart", s.smart)
             .putBoolean("outdoor", s.outdoor)
             .putFloat("outdoorFloor", s.outdoorFloorHz)
             .putString("usage", s.usage.name)
             .putBoolean("surround", s.surround)
             .putString("musicMode", s.musicMode.orEmpty())
             .putString("mode", s.mode.orEmpty())
-            .putFloat("kick", s.kick)
-            .putFloat("sub", s.sub)
+            .putInt("sources", s.sources)
             .putFloat("vibe", s.vibe)
             .putInt("kickStyle", s.kickStyle)
             .putFloat("kickMs", s.kickMs)
-            .putInt("subStyle", s.subStyle)
-            .putFloat("tailMs", s.tailMs)
-            .putFloat("sens", s.sens)
+            .putFloat("subLo", s.subLo)
+            .putFloat("subHi", s.subHi)
+            .putLong("boostUntil", s.boostUntil)
             .putFloat("spatial", s.spatial)
             .apply()
     }

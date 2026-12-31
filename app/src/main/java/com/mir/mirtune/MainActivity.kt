@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         }
 
     private fun change(s: Settings) {
-        val needsMic = (s.kick > 0f || s.sub > 0f) &&
+        val needsMic = s.sources != 0 &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         if (needsMic) {
             pending = s

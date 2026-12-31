@@ -36,6 +36,9 @@ class EqService : Service() {
     private lateinit var audio: AudioManager
     private var surround: Surround? = null
     private var haptics: Haptics? = null
+    private var sessions: Sessions? = null
+    private var ambience: Ambience? = null
+    private var ambienceAmount = 0f
     private var global = true
     private var speaker = true
     private var started = false
@@ -86,6 +89,7 @@ class EqService : Service() {
             registerReceiver(sessionReceiver, filter, RECEIVER_EXPORTED)
         }
         surround = Surround.create()
+        sessions = Sessions(this) { Repo.session.value = it }
         audio.registerAudioDeviceCallback(deviceCallback, handler)
         updateRoute()
         scope.launch {
@@ -96,6 +100,7 @@ class EqService : Service() {
             }
         }
         scope.launch { Repo.bypass.collect { enableEngines() } }
+        scope.launch { Repo.session.collect { enableEngines() } }
         scope.launch {
             while (true) {
                 Updater.check(this@EqService)
@@ -136,11 +141,31 @@ class EqService : Service() {
         engines.values.forEach { safely { it.enabled = on } }
         surround?.let { safely { it.enabled = on && Repo.settings.value.surround } }
         val s = Repo.settings.value
-        if (on && (s.kick > 0f || s.sub > 0f)) {
-            if (haptics == null) haptics = Haptics.create(this)
+        if (on && s.sources != 0) {
+            if (haptics == null) haptics = Haptics.create(this) { sessions?.refreshSoon() }
         } else {
             haptics?.release()
             haptics = null
+        }
+        ambient(if (on) s.spatial else 0f)
+    }
+
+    /** 3B açıkken çalan uygulamanın oturumuna çevresel yankı takılır. */
+    private fun ambient(amount: Float) {
+        val session = Repo.session.value
+        if (ambience != null && (amount <= 0f || ambience?.session != session)) {
+            ambience?.let { safely { it.release() } }
+            ambience = null
+        }
+        if (amount <= 0f || session == null) return
+        if (ambience == null) {
+            ambience = Ambience.create(session)
+            ambienceAmount = 0f
+        }
+        // Yankı yalnızca kademe değişince yeniden ayarlanır; her ayar hareketinde değil.
+        if (amount != ambienceAmount) {
+            ambience?.let { safely { it.set(amount) } }
+            ambienceAmount = amount
         }
     }
 
@@ -197,6 +222,11 @@ class EqService : Service() {
         engines.clear()
         haptics?.release()
         haptics = null
+        sessions?.release()
+        sessions = null
+        ambience?.let { safely { it.release() } }
+        ambience = null
+        Repo.session.value = null
         surround?.let { safely { it.release() } }
         surround = null
         Repo.status.value = Status()

@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PresetsTest {
-    private val own = Settings(bass = 0.4f, floorHz = 110f, smart = true, spatial = 1f, usage = Usage.FILM)
+    private val own = Settings(bass = 0.4f, floorHz = 110f, sources = 3, spatial = 1f, usage = Usage.FILM)
 
     @Test fun savedPresetKeepsAllSettings() {
         val list = emptyList<SavedPreset>().save("Akşam", own)
@@ -20,8 +20,15 @@ class PresetsTest {
     @Test fun oldSavedLinesAndModesAreRead() {
         val old = "a|" + encodeGains(List(10) { 1f }) + "|0.5|75|100|-2|false|false|MUZIK|false|0"
         assertTrue(decodePresets(old).single().settings.isCustom())
-        val list = emptyList<SavedPreset>().save("m", own.copy(mode = "Sinema", kick = 1f, kickStyle = 2, tailMs = 500f, sens = 0.8f))
+        val list = emptyList<SavedPreset>().save("m", own.copy(mode = "Sinema", kickStyle = 2, subLo = 38f, subHi = 50f))
         assertEquals(list, decodePresets(encodePresets(list)))
+        // 2.2 kaydı: akıllı bas atlanır, kick ve 808 kaynaklara çevrilir.
+        val v22 = old.replace("|false|false|MUZIK|false|0", "|true|false|MUZIK|false|0|808|1.0|0.5|0.9|2|40|1|500|0.3")
+        val s = decodePresets(v22).single().settings
+        assertEquals(Source.KICK.bit or Source.SUB.bit, s.sources)
+        assertEquals("808", s.mode)
+        assertEquals(0.9f, s.vibe, 0f)
+        assertEquals(2, s.kickStyle)
     }
 
     @Test fun saveRenameAndDelete() {
