@@ -17,6 +17,7 @@ object Repo {
     val status = MutableStateFlow(Status())
     val bypass = MutableStateFlow(false)   // "Orijinali duy" basılıyken true
     val tileAdded = MutableStateFlow(false) // hızlı panelde tuş var mı
+    val saved = MutableStateFlow(emptyList<SavedPreset>())
     var surroundSupported = false
         private set
     private var loaded = false
@@ -43,13 +44,20 @@ object Repo {
             surround = p.getBoolean("surround", false),
             musicGains = p.getString("musicGains", null)?.let(::decodeGains),
             musicBass = p.getFloat("musicBass", 0f),
+            spatial = p.getFloat("spatial", 0f).coerceIn(0f, 1f),
         ).rememberCustom()
         tileAdded.value = p.getBoolean("tileAdded", false)
+        saved.value = decodePresets(p.getString("saved", null))
     }
 
     fun setTileAdded(c: Context, added: Boolean) {
         tileAdded.value = added
         prefs(c).edit().putBoolean("tileAdded", added).apply()
+    }
+
+    fun savePresets(c: Context, list: List<SavedPreset>) {
+        saved.value = list
+        prefs(c).edit().putString("saved", encodePresets(list)).apply()
     }
 
     fun update(c: Context, new: Settings) {
@@ -69,6 +77,7 @@ object Repo {
             .putBoolean("surround", s.surround)
             .putString("musicGains", s.musicGains?.let(::encodeGains))
             .putFloat("musicBass", s.musicBass)
+            .putFloat("spatial", s.spatial)
             .apply()
     }
 }

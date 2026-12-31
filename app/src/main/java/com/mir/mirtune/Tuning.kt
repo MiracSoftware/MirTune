@@ -19,6 +19,7 @@ data class Settings(
     val surround: Boolean = false, // sanal surround (telefon destekliyorsa)
     val musicGains: List<Float>? = null, // film/oyuna geçmeden önceki müzik ayarı
     val musicBass: Float = 0f,
+    val spatial: Float = 0f, // 3B genişlik: 0 kapalı, 0.5 hafif, 1 güçlü
 )
 
 /** Kullanım amacı. Mesafe, hoparlörler arası ~16 cm'ye göre kaba bir öneridir. */
@@ -45,6 +46,10 @@ const val MAX_DYNAMIC_DB = 8f      // bunun en fazla bu kadarı verilir
 const val DEEP_GUARD_DB = 3f       // 105 Hz altında koni daha çok yorulur: bu kadar az yükselt
 const val BASS_TOP_HZ = 350f
 const val MAX_LIMITER_DB = -2f     // tepelerde pay bırakılır, çatlamayı önler
+// 3B: 420 Hz üstünde iki hoparlöre birbirini tamamlayan farklar verilir; bas ortada ve tok kalır.
+private const val SPATIAL_DB = 3f
+private const val SPATIAL_FULL_DB = 1.5f // gövde ve parlaklık desteği
+private val SPATIAL_SPLIT = mapOf(7 to 1f, 8 to -0.5f, 9 to 0.5f, 10 to -1f, 11 to 1f, 12 to -1f) // bant → sol
 
 /** Dinamik (çok bantlı) sıkıştırıcının tek bandı. */
 data class Band(
@@ -58,9 +63,10 @@ data class Band(
 
 data class EngineParams(
     val inputGainDb: Float,
-    val bandGainsDb: List<Float>,   // kaydırıcılar
+    val bandGainsDb: List<Float>,   // kaydırıcılar (sol hoparlör)
     val dynamics: List<Band>,
     val limiterDb: Float,
+    val rightGainsDb: List<Float> = bandGainsDb,
 )
 
 /** Kaydırıcı değerlerinden istenen frekanstaki kazanç (logaritmik ara değer). */
@@ -89,7 +95,8 @@ fun engineParams(s: Settings): EngineParams {
     val boost = min(BASS_GAIN_DB * s.bass, MAX_DYNAMIC_DB)
 
     val eq = BAND_CENTERS.map { hz ->
-        val user = userGainAt(s.gains, hz).coerceIn(-MAX_GAIN_DB, MAX_GAIN_DB)
+        val full = if (hz in 105f..BASS_TOP_HZ || hz >= 10000f) SPATIAL_FULL_DB * s.spatial else 0f
+        val user = (userGainAt(s.gains, hz) + full).coerceIn(-MAX_GAIN_DB, MAX_GAIN_DB)
         when {
             hz < floor -> min(user, 0f) + LOW_CUT_DB
             hz < 105f -> min(user, MAX_BASS_DB - boost - DEEP_GUARD_DB)
@@ -125,7 +132,10 @@ fun engineParams(s: Settings): EngineParams {
         Band(20000f, gainDb = -2f * s.bass),
     )
     // Ana ses kısılmaz; tepeleri limiter tutar.
-    return EngineParams(0f, eq, dynamics, min(MAX_LIMITER_DB, s.limiterDb))
+    fun side(sign: Float) = eq.mapIndexed { i, db ->
+        (db + sign * SPATIAL_DB * s.spatial * (SPATIAL_SPLIT[i] ?: 0f)).coerceIn(-24f, MAX_GAIN_DB)
+    }
+    return EngineParams(0f, side(1f), dynamics, min(MAX_LIMITER_DB, s.limiterDb), side(-1f))
 }
 
 data class Preset(val name: String, val gains: List<Float>, val bass: Float)

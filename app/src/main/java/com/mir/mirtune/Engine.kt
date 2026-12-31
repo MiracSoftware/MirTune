@@ -23,8 +23,10 @@ class Engine(sessionId: Int, frameMs: Float = FRAME_MS) {
 
     fun apply(p: EngineParams) {
         fx.setInputGainAllChannelsTo(p.inputGainDb)
-        p.bandGainsDb.forEachIndexed { i, gain ->
-            fx.setPreEqBandAllChannelsTo(i, EqBand(true, BAND_EDGES[i], gain))
+        listOf(p.bandGainsDb, p.rightGainsDb).forEachIndexed { channel, gains ->
+            gains.forEachIndexed { i, gain ->
+                fx.setPreEqBandByChannelIndex(channel, i, EqBand(true, BAND_EDGES[i], gain))
+            }
         }
         check(p.dynamics.size == BANDS)
         p.dynamics.forEachIndexed { i, b ->

@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -122,6 +125,8 @@ fun App(
                         onChange(s.copy(surround = it))
                     }
                 }
+                SpatialCard(s, onChange)
+                SavedCard(s, onChange)
                 SwitchRow("Akıllı bas", "Kısık basları daha çok yükseltir, yüksek vokalleri geri çeker.", s.smart) {
                     onChange(s.copy(smart = it))
                 }
@@ -202,6 +207,10 @@ fun QuickPanel(
                     Labeled("Bas gücü", "%${(s.bass * 100).roundToInt()}", s.bass, 0f..1f) {
                         onChange(s.copy(bass = it))
                     }
+                    Text("3B ses", color = Color.White, fontSize = 14.sp)
+                    SpatialChoices(s, onChange)
+                    val saved by Repo.saved.collectAsState()
+                    PresetGrid(saved, { s.matches(it) }) { onChange(s.load(it)) }
                     if (Repo.surroundSupported) {
                         SwitchRow("Sanal surround", null, s.surround) { onChange(s.copy(surround = it)) }
                     }
@@ -213,6 +222,109 @@ fun QuickPanel(
             }
         }
     }
+}
+
+@Composable
+private fun SpatialChoices(s: Settings, onChange: (Settings) -> Unit) {
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("Kapalı" to 0f, "Hafif" to 0.5f, "Güçlü" to 1f).forEach { (name, value) ->
+            Choice(name, s.spatial == value, Modifier.weight(1f).height(40.dp)) { onChange(s.copy(spatial = value)) }
+        }
+    }
+}
+
+@Composable
+private fun SpatialCard(s: Settings, onChange: (Settings) -> Unit) {
+    Card {
+        Title("3B ses")
+        SpatialChoices(s, onChange)
+        Hint("Sol ve sağ hoparlöre farklı tizler vererek sesi daha geniş duyurmayı dener; bas ortada kalır. 5.1 değildir.")
+    }
+}
+
+/** Ön ayarlar üçerli sıralar halinde. */
+@Composable
+private fun PresetGrid(list: List<SavedPreset>, selected: (SavedPreset) -> Boolean, onPick: (SavedPreset) -> Unit) {
+    list.chunked(3).forEach { row ->
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            row.forEach { p -> Choice(p.name, selected(p), Modifier.weight(1f).height(40.dp)) { onPick(p) } }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun SavedCard(s: Settings, onChange: (Settings) -> Unit) {
+    val saved by Repo.saved.collectAsState()
+    val context = LocalContext.current
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var edited by rememberSaveable { mutableStateOf<String?>(null) }
+    Card {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Title("Ön ayarlarım", Modifier.weight(1f))
+            if (saved.isNotEmpty()) {
+                TextButton(onClick = { editing = !editing }) { Text(if (editing) "Bitti" else "Düzenle") }
+            }
+            TextButton(onClick = { adding = true }) { Text("Kaydet") }
+        }
+        if (saved.isEmpty()) Hint("Şimdiki tüm ayarlarını bir adla kaydet, tek dokunuşla geri dön.")
+        if (editing) Hint("Değiştirmek istediğin ön ayara dokun.")
+        PresetGrid(saved, { !editing && s.matches(it) }) { if (editing) edited = it.name else onChange(s.load(it)) }
+    }
+    if (adding) {
+        NameDialog("Yeni ön ayar", "", { adding = false }, confirm = "Kaydet") {
+            Repo.savePresets(context, saved.save(it, s))
+            adding = false
+        }
+    }
+    val name = edited ?: return
+    fun close() {
+        edited = null
+        editing = false
+    }
+    NameDialog(
+        "Ön ayarı düzenle", name, ::close, confirm = "Adı kaydet",
+        extra = {
+            TextButton(onClick = {
+                Repo.savePresets(context, saved.save(name, s))
+                close()
+            }) { Text("Şimdiki ayarlarla değiştir") }
+            TextButton(onClick = {
+                Repo.savePresets(context, saved.delete(name))
+                close()
+            }) { Text("Sil") }
+        },
+    ) {
+        Repo.savePresets(context, saved.rename(name, it))
+        close()
+    }
+}
+
+@Composable
+private fun NameDialog(
+    title: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    confirm: String,
+    extra: @Composable ColumnScope.() -> Unit = {},
+    onConfirm: (String) -> Unit,
+) {
+    var name by rememberSaveable(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it.take(MAX_NAME) }, singleLine = true, label = { Text("Ad") })
+                extra()
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = cleanName(name).isNotEmpty()) { Text(confirm) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+    )
 }
 
 /** Kullanım (Müzik/Film/Oyun) ve o kullanımın modları. */
@@ -398,7 +510,7 @@ private fun Curve(s: Settings) {
         for (i in 0..points) {
             val hz = 31f * (16000f / 31f).pow(i / points.toFloat())
             val band = BAND_EDGES.indexOfFirst { hz <= it }.coerceAtLeast(0)
-            val db = params.bandGainsDb[band] + (params.dynamics.firstOrNull { hz <= it.upToHz }?.gainDb ?: 0f)
+            val db = (params.bandGainsDb[band] + params.rightGainsDb[band]) / 2 + (params.dynamics.firstOrNull { hz <= it.upToHz }?.gainDb ?: 0f)
             val x = size.width * i / points
             if (i == 0) path.moveTo(x, y(db)) else path.lineTo(x, y(db))
         }
