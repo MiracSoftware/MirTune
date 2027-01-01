@@ -21,18 +21,44 @@ fun boosted(s: Settings, now: Long) = s.boostUntil - now in 1..BOOST_MS
 
 fun powerCap(s: Settings, now: Long) = if (boosted(s, now)) 1f else SAFE_POWER
 
-/** Telefonun hazır dokunuşu. ms: S24 Ultra'da ivmeölçerle ölçülen süresi. */
-enum class Touch(val ms: Int) { LOW_TICK(11), TICK(5), CLICK(14), THUD(300) }
+const val CLICK_MS = 14 // dizideki bir dokunuşun S24 Ultra'da ivmeölçerle ölçülen süresi
 
-data class Tap(val touch: Touch, val scale: Float, val delayMs: Int)
+data class Tap(val scale: Float, val delayMs: Int)
+
+/** Tek vuruşun bir parçası: [ms] boyunca [power] güçte (motorun tam gücüne oranla). */
+data class Step(val ms: Long, val power: Float)
 
 sealed interface Command {
-    data class Play(val taps: List<Tap>) : Command
-    data class Shot(val ms: Long, val scale: Float) : Command // süresi ayarlanabilen düz kick
+    data class Train(val taps: List<Tap>) : Command // sub: hazır dokunuş dizisi, en az iki dokunuş
+    data class Hit(val steps: List<Step>) : Command // tek vuruş: düz titreşim
     data object Cancel : Command
 }
 
-val KICK_STYLES = listOf("Düz" to null, "Tok" to Touch.LOW_TICK, "Keskin" to Touch.CLICK, "Ağır" to Touch.THUD)
+/**
+ * İstenen motor gücünü (0..1) genlik değerine çevirir. S24 Ultra'da ivmeölçerle ölçüldü: motor genlik 70'te
+ * neredeyse tam güce ulaşıyor, %70 güç yaklaşık 45 genlik demek. Genliği 0,7×255 vermek tam güç olurdu.
+ */
+fun amplitude(power: Float): Int {
+    val p = power.coerceIn(0f, 1f)
+    val i = CURVE.indexOfFirst { p <= it.first }.coerceAtLeast(1)
+    val (p0, a0) = CURVE[i - 1]
+    val (p1, a1) = CURVE[i]
+    return (a0 + (a1 - a0) * (p - p0) / (p1 - p0)).roundToInt()
+}
+
+private val CURVE = listOf(
+    0f to 16, 0.30f to 20, 0.42f to 28, 0.58f to 36, 0.69f to 44, 0.81f to 52, 0.97f to 70, 1f to 255,
+)
+
+val KICK_STYLES = listOf("Düz", "Tok", "Keskin", "Ağır")
+
+/** Kick dokuları: süre ve sönme biçimiyle ayrılır. */
+fun kickShape(style: Int, ms: Float, power: Float): List<Step> = when (style) {
+    1 -> listOf(Step(40, power * 0.85f), Step(40, power * 0.6f))
+    2 -> listOf(Step(18, power))
+    3 -> listOf(Step(110, power), Step(50, power * 0.8f), Step(40, power * 0.6f))
+    else -> listOf(Step(ms.roundToInt().toLong(), power))
+}
 
 /**
  * [hz] hızında vuracak dokunuş dizisi. Motorun kendi titreşim frekansı değiştirilemiyor;
@@ -42,9 +68,9 @@ fun pulseTrain(hz: Float, count: Int, scale: Float): List<Tap> {
     val period = 1000f / hz
     var used = 0
     return List(count) { i ->
-        val delay = if (i == 0) 0 else (i * period - used - Touch.CLICK.ms).roundToInt().coerceAtLeast(0)
-        used += delay + if (i == 0) 0 else Touch.CLICK.ms
-        Tap(Touch.CLICK, scale, delay)
+        val delay = if (i == 0) 0 else (i * period - used - CLICK_MS).roundToInt().coerceAtLeast(0)
+        used += delay + if (i == 0) 0 else CLICK_MS
+        Tap(scale, delay)
     }
 }
 
@@ -60,7 +86,6 @@ class Conductor {
     fun next(beat: Beat, s: Settings, now: Long): Command? {
         val power = s.vibe * powerCap(s, System.currentTimeMillis())
         val kick = beat.kick && s.has(Source.KICK)
-        val style = KICK_STYLES.getOrElse(s.kickStyle) { KICK_STYLES[0] }.second
         if (s.has(Source.SUB) && beat.subHz > 0f) {
             val changed = abs(beat.subHz - subHz) > 1.5f && now - subFrom >= 60
             if (!kick && subUntil != 0L && now < subUntil && !changed) return null
@@ -70,34 +95,36 @@ class Conductor {
             val level = power * (0.35f + 0.4f * beat.subLevel)
             var taps = pulseTrain(beat.subHz, count, level)
             // Kick + sub: ilk vuruş tam güçte, ardından sub devam eder.
-            if (kick) taps = listOf(Tap(Touch.CLICK, power, 0)) + taps.drop(1)
+            if (kick) taps = listOf(Tap(power, 0)) + taps.drop(1)
             subHz = beat.subHz
             subFrom = now
             subUntil = now + (count * period).roundToInt()
-            return Command.Play(taps)
+            return Command.Train(taps)
         }
         val stopped = subUntil != 0L
         subUntil = 0L
         subHz = 0f
         if (kick) {
-            busyUntil = now + 90
-            kickUntil = now + if (style == Touch.THUD) 120 else 40
-            return if (style == null) Command.Shot(s.kickMs.roundToInt().toLong(), power)
-            else Command.Play(listOf(Tap(style, power, 0)))
+            val steps = kickShape(s.kickStyle, s.kickMs, power)
+            val length = steps.sumOf { it.ms }
+            busyUntil = now + maxOf(90, length + SPIN_MS)
+            // Sub geç başlamasın diye uzun vuruşun kuyruğu kesilebilir.
+            kickUntil = now + minOf(length, 90) + SPIN_MS
+            return Command.Hit(steps)
         }
         if (now >= busyUntil) {
-            val tap = when {
-                beat.drum && s.has(Source.DRUM) -> Tap(Touch.TICK, power, 0)
-                beat.guitar && s.has(Source.GUITAR) -> Tap(Touch.CLICK, power * 0.6f, 0)
+            val hit = when {
+                beat.drum && s.has(Source.DRUM) -> Step(16, power)
+                beat.guitar && s.has(Source.GUITAR) -> Step(25, power * 0.65f)
                 else -> null
             }
-            if (tap != null) {
+            if (hit != null) {
                 busyUntil = now + 70
-                return Command.Play(listOf(tap))
+                return Command.Hit(listOf(hit))
             }
             if (s.has(Source.VOCAL) && beat.voice > 0f && now >= voiceAt) {
                 voiceAt = now + 60
-                return Command.Play(listOf(Tap(Touch.LOW_TICK, power * (0.3f + 0.6f * beat.voice), 0)))
+                return Command.Hit(listOf(Step(20, power * (0.5f + 0.5f * beat.voice))))
             }
         }
         return if (stopped) Command.Cancel else null
@@ -105,5 +132,6 @@ class Conductor {
 
     private companion object {
         const val SUB_CHUNK_MS = 120f
+        const val SPIN_MS = 30L // motorun harekete geçme süresi
     }
 }

@@ -305,7 +305,7 @@ private fun VibeCard(s: Settings, onChange: (Settings) -> Unit) {
         if (s.has(Source.SUB)) SubRange(s, onChange)
         if (s.has(Source.KICK)) {
             Text("Kick dokusu", color = Color.White, fontSize = 14.sp)
-            Picker(KICK_STYLES.map { it.first }, s.kickStyle) { onChange(s.copy(kickStyle = it)) }
+            Picker(KICK_STYLES, s.kickStyle) { onChange(s.copy(kickStyle = it)) }
             if (s.kickStyle == 0) {
                 Labeled("Kick süresi", "${s.kickMs.roundToInt()} ms", s.kickMs, 20f..100f) { onChange(s.copy(kickMs = it)) }
             }
@@ -316,7 +316,7 @@ private fun VibeCard(s: Settings, onChange: (Settings) -> Unit) {
             }
             TextButton(onClick = { conductor(Beat(kick = true)) }, enabled = s.has(Source.KICK)) { Text("Kick'i dene") }
             TextButton(
-                onClick = { Haptics.play(context, Command.Play(pulseTrain((s.subLo + s.subHi) / 2, 10, s.vibe * powerCap(s, now)))) },
+                onClick = { Haptics.play(context, Command.Train(pulseTrain((s.subLo + s.subHi) / 2, 10, s.vibe * powerCap(s, now)))) },
                 enabled = s.has(Source.SUB),
             ) { Text("Sub'ı dene") }
         }

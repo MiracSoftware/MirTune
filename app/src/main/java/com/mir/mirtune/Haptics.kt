@@ -11,7 +11,6 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
-import kotlin.math.roundToInt
 
 /**
  * Çalan sesi izleyip telefonu titretir. Mümkünse çalan uygulamanın kendi oturumu dinlenir
@@ -100,6 +99,7 @@ class Haptics private constructor(private val context: Context, private val onSi
 
     companion object {
         private const val POLL_MS = 8L
+        private const val RESEND_MS = 8L
 
         /** İzin yoksa veya ses dinlenemiyorsa null. */
         fun create(context: Context, onSilence: () -> Unit): Haptics? = try {
@@ -118,21 +118,27 @@ class Haptics private constructor(private val context: Context, private val onSi
             if (!vibrator.hasVibrator()) return
             val effect = when (command) {
                 Command.Cancel -> return vibrator.cancel()
-                is Command.Shot -> VibrationEffect.createOneShot(command.ms, amplitude(command.scale))
-                is Command.Play -> VibrationEffect.startComposition().apply {
-                    command.taps.forEach { addPrimitive(primitive(it.touch), it.scale.coerceIn(0f, 1f), it.delayMs) }
+                is Command.Hit -> hit(command.steps)
+                is Command.Train -> VibrationEffect.startComposition().apply {
+                    command.taps.forEach {
+                        addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, it.scale.coerceIn(0f, 1f), it.delayMs)
+                    }
                 }.compose()
             }
-            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
+            val media = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA)
+            vibrator.vibrate(effect, media)
+            if (command is Command.Train) {
+                // S24 Ultra dokunuş dizisinde bir önceki gönderileni çalıyor (ivmeölçerle ölçüldü);
+                // kısa arayla ikinci kez gönderilince istenen dizi çalıyor.
+                SystemClock.sleep(RESEND_MS)
+                vibrator.vibrate(effect, media)
+            }
         }
 
-        private fun amplitude(scale: Float) = (scale * 255).roundToInt().coerceIn(1, 255)
-
-        private fun primitive(t: Touch) = when (t) {
-            Touch.LOW_TICK -> VibrationEffect.Composition.PRIMITIVE_LOW_TICK
-            Touch.TICK -> VibrationEffect.Composition.PRIMITIVE_TICK
-            Touch.CLICK -> VibrationEffect.Composition.PRIMITIVE_CLICK
-            Touch.THUD -> VibrationEffect.Composition.PRIMITIVE_THUD
-        }
+        private fun hit(steps: List<Step>): VibrationEffect =
+            if (steps.size == 1) VibrationEffect.createOneShot(steps[0].ms, amplitude(steps[0].power))
+            else VibrationEffect.createWaveform(
+                steps.map { it.ms }.toLongArray(), steps.map { amplitude(it.power) }.toIntArray(), -1,
+            )
     }
 }
