@@ -10,7 +10,7 @@ Android telefonun **kendi hoparlörü** için sistem geneli ekolayzer. Root ve e
 - Adlandırılabilen kendi ön ayarların
 - Titreşim: Kick, Sub bas, Davul, Gitar, Vokal kaynakları (birden fazlası seçilebilir)
 - Sub bas titreşimi müzikteki perdeyi izler (varsayılan 36–56 Hz; motor bu hızda vurur)
-- Motor varsayılan olarak %70 gücü geçmez; istenirse 1 saatliğine %100
+- Motor varsayılan olarak ölçülen tam gücünün %85'ini geçmez; istenirse 1 saatliğine %100
 - Telefon destekliyorsa hoparlörde sanal surround (Galaxy S24 Ultra desteklemiyor)
 - Hızlı panel tuşu (basılı tutunca küçük menü)
 - Uygulama içinden güncelleme

@@ -346,7 +346,7 @@ private fun SubRange(s: Settings, onChange: (Settings) -> Unit) {
     }
 }
 
-/** Motor normalde %70'i geçmez; kullanıcı isterse bir saatliğine %100. */
+/** Motor normalde %85'i geçmez; kullanıcı isterse bir saatliğine %100. */
 @Composable
 private fun Boost(s: Settings, now: Long, onChange: (Settings) -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
@@ -361,7 +361,7 @@ private fun Boost(s: Settings, now: Long, onChange: (Settings) -> Unit) {
     }
     if (asking) {
         GlassDialog("Sınırları zorla", { asking = false }) {
-            Hint("Motor 1 saat boyunca %100 güçte çalışır, sonra %70'e döner. Uzun süreli kullanım motoru yorabilir.")
+            Hint("Motor 1 saat boyunca %100 güçte çalışır, sonra %85'e döner. Uzun süreli kullanım motoru yorabilir.")
             DialogButtons("Zorla", { asking = false }) {
                 onChange(s.copy(boostUntil = System.currentTimeMillis() + BOOST_MS))
                 asking = false

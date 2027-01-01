@@ -14,7 +14,7 @@ fun Settings.has(s: Source) = sources and s.bit != 0
 
 fun Settings.toggled(s: Source) = copy(sources = sources xor s.bit)
 
-const val SAFE_POWER = 0.7f               // motor varsayılan olarak bunu geçmez
+const val SAFE_POWER = 0.85f              // ölçülen tam gücün oranı; motor varsayılan olarak bunu geçmez
 const val BOOST_MS = 60 * 60 * 1000L      // "sınırları zorla" bir saat sürer
 
 fun boosted(s: Settings, now: Long) = s.boostUntil - now in 1..BOOST_MS
@@ -36,10 +36,11 @@ sealed interface Command {
 
 /**
  * İstenen motor gücünü (0..1) genlik değerine çevirir. S24 Ultra'da ivmeölçerle ölçüldü: motor genlik 70'te
- * neredeyse tam güce ulaşıyor, %70 güç yaklaşık 45 genlik demek. Genliği 0,7×255 vermek tam güç olurdu.
+ * neredeyse tam güce ulaşıyor, %85 güç yaklaşık 57 genlik demek. Genliği 0,85×255 vermek tam güç olurdu.
  */
 fun amplitude(power: Float): Int {
-    val p = power.coerceIn(0f, 1f)
+    if (power <= 0f) return 0 // dalga biçiminde sessiz adım
+    val p = power.coerceAtMost(1f)
     val i = CURVE.indexOfFirst { p <= it.first }.coerceAtLeast(1)
     val (p0, a0) = CURVE[i - 1]
     val (p1, a1) = CURVE[i]
@@ -52,12 +53,30 @@ private val CURVE = listOf(
 
 val KICK_STYLES = listOf("Düz", "Tok", "Keskin", "Ağır")
 
-/** Kick dokuları: süre ve sönme biçimiyle ayrılır. */
+// Tam genlikli darbenin süresi: motor tam gücünün %85'inin altında kalır (ivmeölçerle ölçüldü:
+// tek başına 17 ms %80, ardından gövde gelirken 25 ms %84).
+const val PUNCH_MS = 17
+const val PUNCH_BODY_MS = 25
+
+/**
+ * Vuruşun "dık" diye başlaması için kısa, tam genlikli darbe. Genlik düşürülüp süre uzatılınca "zızt" oluyor;
+ * bu yüzden güç, darbenin süresiyle ayarlanır. [body]: darbeden sonra titreşim sürecek mi.
+ */
+fun punch(power: Float, body: Boolean = false): Step {
+    val full = if (body) PUNCH_BODY_MS else PUNCH_MS
+    return Step((full * power / SAFE_POWER).roundToInt().coerceIn(6, full + 5).toLong(), 1f)
+}
+
+/** Kick dokuları: hepsi darbeyle başlar, ardından gelen gövdeyle ayrılır. */
 fun kickShape(style: Int, ms: Float, power: Float): List<Step> = when (style) {
-    1 -> listOf(Step(40, power * 0.85f), Step(40, power * 0.6f))
-    2 -> listOf(Step(18, power))
-    3 -> listOf(Step(110, power), Step(50, power * 0.8f), Step(40, power * 0.6f))
-    else -> listOf(Step(ms.roundToInt().toLong(), power))
+    1 -> listOf(punch(power * 0.7f, body = true), Step(40, power * 0.8f), Step(30, power * 0.55f))
+    2 -> listOf(punch(power * 0.9f))
+    3 -> listOf(punch(power, body = true), Step(70, power), Step(40, power * 0.7f))
+    else -> {
+        val first = punch(power * 0.8f, body = true)
+        val rest = ms.roundToInt() - first.ms
+        if (rest >= 10) listOf(first, Step(rest, power * 0.7f)) else listOf(punch(power * 0.9f))
+    }
 }
 
 /**
@@ -86,35 +105,37 @@ class Conductor {
     fun next(beat: Beat, s: Settings, now: Long): Command? {
         val power = s.vibe * powerCap(s, System.currentTimeMillis())
         val kick = beat.kick && s.has(Source.KICK)
-        if (s.has(Source.SUB) && beat.subHz > 0f) {
+        // Kick kendi dokusuyla tek başına vurur; sub onun ardından sürer.
+        if (!kick && s.has(Source.SUB) && beat.subHz > 0f) {
             val changed = abs(beat.subHz - subHz) > 1.5f && now - subFrom >= 60
-            if (!kick && subUntil != 0L && now < subUntil && !changed) return null
-            if (!kick && subUntil == 0L && now < kickUntil) return null
+            if (subUntil != 0L && now < subUntil && !changed) return null
+            if (subUntil == 0L && now < kickUntil) return null
             val period = 1000f / beat.subHz
             val count = (SUB_CHUNK_MS / period).roundToInt().coerceIn(3, 8)
             val level = power * (0.35f + 0.4f * beat.subLevel)
-            var taps = pulseTrain(beat.subHz, count, level)
-            // Kick + sub: ilk vuruş tam güçte, ardından sub devam eder.
-            if (kick) taps = listOf(Tap(power, 0)) + taps.drop(1)
+            val taps = pulseTrain(beat.subHz, count, level)
             subHz = beat.subHz
             subFrom = now
             subUntil = now + (count * period).roundToInt()
             return Command.Train(taps)
         }
         val stopped = subUntil != 0L
+        val ringing = stopped && now < subUntil
         subUntil = 0L
         subHz = 0f
         if (kick) {
-            val steps = kickShape(s.kickStyle, s.kickMs, power)
+            var steps = kickShape(s.kickStyle, s.kickMs, power)
+            // Sub sürerken önce kısa bir sessizlik: vuruş titreşimin içinde kaybolmasın.
+            if (ringing) steps = listOf(Step(QUIET_MS, 0f)) + steps
             val length = steps.sumOf { it.ms }
             busyUntil = now + maxOf(90, length + SPIN_MS)
             // Sub geç başlamasın diye uzun vuruşun kuyruğu kesilebilir.
-            kickUntil = now + minOf(length, 90) + SPIN_MS
+            kickUntil = now + minOf(length, 100) + SPIN_MS + CLEAR_MS
             return Command.Hit(steps)
         }
         if (now >= busyUntil) {
             val hit = when {
-                beat.drum && s.has(Source.DRUM) -> Step(16, power)
+                beat.drum && s.has(Source.DRUM) -> punch(power * 0.75f)
                 beat.guitar && s.has(Source.GUITAR) -> Step(25, power * 0.65f)
                 else -> null
             }
@@ -133,5 +154,7 @@ class Conductor {
     private companion object {
         const val SUB_CHUNK_MS = 120f
         const val SPIN_MS = 30L // motorun harekete geçme süresi
+        const val QUIET_MS = 25L
+        const val CLEAR_MS = 40L // kick'ten sonra sub dönmeden önceki boşluk
     }
 }
